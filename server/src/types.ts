@@ -1,0 +1,220 @@
+export const LEAD_STATUSES = [
+  'New',
+  'Contacted',
+  'Interested',
+  'Follow-up',
+  'Converted',
+  'Rejected',
+] as const;
+
+export type LeadStatus = (typeof LEAD_STATUSES)[number];
+
+export const LEAD_SOURCES = [
+  'Google Places (Demo)',
+  'Referral',
+  'Field Visit',
+  'Website',
+  'Walk-in',
+  'Manual',
+] as const;
+
+export type LeadSource = (typeof LEAD_SOURCES)[number];
+
+export const RESTAURANT_CATEGORIES = [
+  'Kenyan',
+  'Swahili',
+  'Seafood',
+  'Steakhouse',
+  'Cafe',
+  'Asian Fusion',
+  'Middle Eastern',
+  'Continental',
+  'Grill',
+  'Bar & Grill',
+  'Bistro',
+  'Pizzeria',
+  'Fast Food',
+  'Lounge',
+  'Farm-to-table',
+  'Family',
+] as const;
+
+export type RestaurantCategory = (typeof RESTAURANT_CATEGORIES)[number];
+
+export const CITIES = ['Nairobi', 'Mombasa', 'Kisumu', 'Nakuru', 'Eldoret'] as const;
+export type City = (typeof CITIES)[number];
+
+export interface Restaurant {
+  id: string;
+  name: string;
+  category: RestaurantCategory;
+  city: City;
+  area: string;
+  address: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  reviewCount: number;
+  phone?: string;
+  email?: string;
+  website?: string;
+  priceLevel: 1 | 2 | 3 | 4;
+  discoveredAt: string;
+  source: 'demo' | 'google';
+  isDemo: boolean;
+  description?: string;
+}
+
+export type ActivityType = 'created' | 'status' | 'note' | 'contacted' | 'export' | 'updated';
+
+export interface LeadNote {
+  id: string;
+  body: string;
+  createdAt: string;
+  author: string;
+}
+
+export interface LeadActivity {
+  id: string;
+  type: ActivityType;
+  message: string;
+  createdAt: string;
+  actor: string;
+}
+
+export interface Lead {
+  id: string;
+  restaurantId?: string;
+  name: string;
+  category: RestaurantCategory;
+  phone?: string;
+  email?: string;
+  website?: string;
+  address: string;
+  city: City;
+  area?: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  reviewCount: number;
+  score: number;
+  status: LeadStatus;
+  discoveredAt: string;
+  lastContactedAt?: string;
+  notes: LeadNote[];
+  activities: LeadActivity[];
+  source: LeadSource;
+}
+
+export interface ScoringWeights {
+  rating: number;
+  reviews: number;
+  contact: number;
+  category: number;
+  completeness: number;
+}
+
+export interface UserProfile {
+  name: string;
+  email: string;
+  role: string;
+  phone: string;
+}
+
+export interface BusinessProfile {
+  name: string;
+  email: string;
+  phone: string;
+  website: string;
+  address: string;
+  industry: string;
+}
+
+export interface AppSettings {
+  profile: UserProfile;
+  business: BusinessProfile;
+  defaultCity: City;
+  scoring: ScoringWeights;
+  export: {
+    includeNotes: boolean;
+    includeActivities: boolean;
+  };
+}
+
+export interface AppData {
+  restaurants: Restaurant[];
+  leads: Lead[];
+  settings: AppSettings;
+}
+
+export interface DiscoveryFilters {
+  query?: string;
+  city?: City | 'All';
+  category?: RestaurantCategory | 'All';
+  minRating?: number;
+  hasPhone?: boolean;
+  hasWebsite?: boolean;
+}
+
+export interface DiscoveryResult {
+  restaurants: Restaurant[];
+  meta: {
+    provider: 'mock' | 'google';
+    query: string;
+    city: string;
+    durationMs: number;
+    isDemo: boolean;
+    note: string;
+  };
+}
+
+export interface LeadFormValues {
+  name: string;
+  category: RestaurantCategory;
+  phone: string;
+  email: string;
+  website: string;
+  address: string;
+  city: City;
+  area: string;
+  lat: string;
+  lng: string;
+  rating: string;
+  reviewCount: string;
+  status: LeadStatus;
+  source: LeadSource;
+  note: string;
+}
+
+export interface LeadInput {
+  name: string;
+  category: RestaurantCategory;
+  phone?: string;
+  email?: string;
+  website?: string;
+  address: string;
+  city: City;
+  area?: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  reviewCount: number;
+  status: LeadStatus;
+  source: LeadSource;
+  restaurantId?: string;
+  initialNote?: string;
+}
+
+export interface ScoreBreakdown {
+  rating: number;
+  reviews: number;
+  contact: number;
+  category: number;
+  completeness: number;
+}
+
+export interface ScoreResult {
+  score: number;
+  tier: 'High Potential' | 'Medium Potential' | 'Low Potential';
+  breakdown: ScoreBreakdown;
+}

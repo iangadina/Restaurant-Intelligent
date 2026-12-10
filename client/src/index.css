@@ -1,0 +1,213 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-[#f5f6f8] font-sans text-ink-900;
+  }
+
+  ::selection {
+    @apply bg-brand-200 text-brand-950;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #cbd5e1;
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #94a3b8;
+  }
+
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+@layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Leaflet map integration */
+.leaflet-container {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  background: #e9edf2;
+  z-index: 0;
+}
+
+.leaflet-container a {
+  color: #d65f08;
+}
+
+.leaflet-control-zoom {
+  border: 1px solid #e2e6ec !important;
+  border-radius: 12px !important;
+  overflow: hidden;
+  box-shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.3) !important;
+}
+
+.leaflet-control-zoom a {
+  background: #ffffff !important;
+  color: #1c2537 !important;
+  border-color: #eceef2 !important;
+  width: 32px !important;
+  height: 32px !important;
+  line-height: 30px !important;
+  font-size: 17px !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background: #f6f7f9 !important;
+}
+
+.leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.82) !important;
+  backdrop-filter: blur(6px);
+  font-size: 9px !important;
+  color: #8595ab !important;
+  border-radius: 6px 0 0 0;
+  padding: 2px 6px !important;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 16px !important;
+  box-shadow: 0 20px 45px -20px rgba(15, 23, 42, 0.45) !important;
+  border: 1px solid #e2e6ec;
+  padding: 0 !important;
+}
+
+.leaflet-popup-content {
+  margin: 0 !important;
+  width: auto !important;
+}
+
+.leaflet-popup-tip {
+  box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.3) !important;
+}
+
+.leaflet-popup-close-button {
+  top: 7px !important;
+  right: 7px !important;
+  color: #8595ab !important;
+  font-size: 17px !important;
+  padding: 4px 6px 0 0 !important;
+}
+
+.ri-popup {
+  padding: 12px 14px 12px;
+  min-width: 232px;
+}
+
+.ri-popup-btn {
+  margin-top: 10px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 9px;
+  background: #0b1220;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+
+.ri-popup-btn:hover {
+  background: #1c2537;
+}
+
+/* Score markers rendered through L.divIcon */
+.ri-marker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border: 3px solid var(--marker-color, #64748b);
+  border-radius: 50% 50% 50% 9px;
+  transform: rotate(-45deg);
+  box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.45);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.ri-marker span {
+  transform: rotate(45deg);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--marker-color, #64748b);
+  line-height: 1;
+}
+
+.ri-marker:hover {
+  transform: rotate(-45deg) scale(1.12);
+  z-index: 1000;
+}
+
+.ri-marker.is-selected {
+  z-index: 900;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--marker-color) 22%, transparent),
+    0 10px 24px -6px rgba(15, 23, 42, 0.5);
+}
+
+.ri-marker.is-selected span {
+  font-size: 12px;
+}
+
+.recharts-surface:focus,
+.recharts-wrapper:focus {
+  outline: none;
+}
+
+/* Subtle entrance for routed pages */
+.page-enter {
+  animation: page-enter 0.28s ease-out both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

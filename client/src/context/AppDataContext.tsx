@@ -1,0 +1,415 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import type {
+  AppData,
+  AppSettings,
+  Lead,
+  LeadActivity,
+  LeadInput,
+  LeadNote,
+  LeadStatus,
+  Restaurant,
+} from '@/types';
+import { createInitialData, clearAppData, loadAppData, saveAppData } from '@/services/storage';
+import { fetchWorkspaceFromApi, queueWorkspaceSync } from '@/services/api';
+import { scoreLead } from '@/services/leadScoringService';
+import { uid } from '@/lib/utils';
+import { makeActivity } from '@/data/leads';
+
+interface ActionResult<T> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+interface AddLeadResult {
+  lead: Lead;
+  existed: boolean;
+}
+
+interface AppDataContextValue {
+  data: AppData;
+  restaurants: Restaurant[];
+  leads: Lead[];
+  settings: AppSettings;
+  addLead: (input: LeadInput) => AddLeadResult;
+  updateLead: (id: string, patch: Partial<Lead>, activityMessage?: string) => void;
+  deleteLead: (id: string) => void;
+  bulkUpdateStatus: (ids: string[], status: LeadStatus) => void;
+  bulkDelete: (ids: string[]) => void;
+  changeStatus: (id: string, status: LeadStatus) => void;
+  addNote: (leadId: string, body: string) => ActionResult<LeadNote>;
+  deleteNote: (leadId: string, noteId: string) => void;
+  logContact: (leadId: string, channel: 'call' | 'whatsapp' | 'email' | 'website') => void;
+  addRestaurantToLeads: (restaurant: Restaurant) => AddLeadResult;
+  updateSettings: (patch: Partial<AppSettings>) => void;
+  resetWorkspace: () => void;
+  getLeadById: (id: string) => Lead | undefined;
+  getLeadForRestaurant: (restaurantId: string) => Lead | undefined;
+}
+
+const AppDataContext = createContext<AppDataContextValue | null>(null);
+
+function activity(type: LeadActivity['type'], message: string, actor: string): LeadActivity {
+  return makeActivity(type, message, actor);
+}
+
+function withScore(lead: Lead, settings: AppSettings): Lead {
+  const result = scoreLead(lead, settings.scoring);
+  return { ...lead, score: result.score };
+}
+
+export function AppDataProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<AppData>(() => loadAppData() ?? createInitialData());
+  const [remoteReady, setRemoteReady] = useState(false);
+  const actor = data.settings.profile.name;
+  const actorRef = useRef(actor);
+  actorRef.current = actor;
+
+  // Hydrate from the API when it is available. The LocalStorage snapshot is the
+  // instant-render fallback, so the UI never waits on the network.
+  useEffect(() => {
+    let cancelled = false;
+    fetchWorkspaceFromApi().then((remote) => {
+      if (cancelled) return;
+      if (remote && (remote.restaurants.length > 0 || remote.leads.length > 0)) {
+        setData(remote);
+      }
+      setRemoteReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced persistence: LocalStorage always, API when the backend is online.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveAppData(data);
+      if (remoteReady) queueWorkspaceSync(data);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [data, remoteReady]);
+
+  const addLead = useCallback((input: LeadInput): AddLeadResult => {
+    const now = new Date().toISOString();
+    const existing = input.restaurantId
+      ? data.leads.find((lead) => lead.restaurantId === input.restaurantId)
+      : data.leads.find(
+          (lead) => lead.name.trim().toLowerCase() === input.name.trim().toLowerCase(),
+        );
+
+    if (existing) {
+      return { lead: existing, existed: true };
+    }
+
+    const newLead: Lead = {
+      id: uid('lead'),
+      restaurantId: input.restaurantId,
+      name: input.name,
+      category: input.category,
+      phone: input.phone,
+      email: input.email,
+      website: input.website,
+      address: input.address,
+      city: input.city,
+      area: input.area,
+      lat: input.lat,
+      lng: input.lng,
+      rating: input.rating,
+      reviewCount: input.reviewCount,
+      score: 0,
+      status: input.status,
+      discoveredAt: now,
+      lastContactedAt: input.status !== 'New' ? now : undefined,
+      notes: [],
+      activities: [
+        activity(
+          'created',
+          input.restaurantId
+            ? `Imported ${input.name} from restaurant discovery`
+            : `Created lead for ${input.name}`,
+          actorRef.current,
+        ),
+      ],
+      source: input.source,
+    };
+
+    if (input.initialNote?.trim()) {
+      newLead.notes.push({
+        id: uid('note'),
+        body: input.initialNote.trim(),
+        createdAt: now,
+        author: actorRef.current,
+      });
+      newLead.activities.push(activity('note', 'Added a note', actorRef.current));
+    }
+
+    const scored = withScore(newLead, data.settings);
+    setData((current) => ({ ...current, leads: [scored, ...current.leads] }));
+    return { lead: scored, existed: false };
+  }, [data.leads, data.settings]);
+
+  const updateLead = useCallback((id: string, patch: Partial<Lead>, activityMessage?: string) => {
+    setData((current) => ({
+      ...current,
+      leads: current.leads.map((lead) => {
+        if (lead.id !== id) return lead;
+        const merged = { ...lead, ...patch };
+        const nextActivities = activityMessage
+          ? [activity('updated', activityMessage, actorRef.current), ...lead.activities]
+          : lead.activities;
+        return withScore({ ...merged, activities: nextActivities }, current.settings);
+      }),
+    }));
+  }, []);
+
+  const deleteLead = useCallback((id: string) => {
+    setData((current) => ({ ...current, leads: current.leads.filter((lead) => lead.id !== id) }));
+  }, []);
+
+  const bulkUpdateStatus = useCallback((ids: string[], status: LeadStatus) => {
+    setData((current) => {
+      const idSet = new Set(ids);
+      return {
+        ...current,
+        leads: current.leads.map((lead) => {
+          if (!idSet.has(lead.id) || lead.status === status) return lead;
+          return withScore(
+            {
+              ...lead,
+              status,
+              lastContactedAt: status !== 'New' ? new Date().toISOString() : lead.lastContactedAt,
+              activities: [
+                activity(
+                  'status',
+                  `Status changed from ${lead.status} to ${status} (bulk update)`,
+                  actorRef.current,
+                ),
+                ...lead.activities,
+              ],
+            },
+            current.settings,
+          );
+        }),
+      };
+    });
+  }, []);
+
+  const bulkDelete = useCallback((ids: string[]) => {
+    const idSet = new Set(ids);
+    setData((current) => ({ ...current, leads: current.leads.filter((lead) => !idSet.has(lead.id)) }));
+  }, []);
+
+  const changeStatus = useCallback((id: string, status: LeadStatus) => {
+    setData((current) => ({
+      ...current,
+      leads: current.leads.map((lead) => {
+        if (lead.id !== id || lead.status === status) return lead;
+        return withScore(
+          {
+            ...lead,
+            status,
+            lastContactedAt: status !== 'New' ? new Date().toISOString() : lead.lastContactedAt,
+            activities: [
+              activity('status', `Status changed from ${lead.status} to ${status}`, actorRef.current),
+              ...lead.activities,
+            ],
+          },
+          current.settings,
+        );
+      }),
+    }));
+  }, []);
+
+  const addNote = useCallback((leadId: string, body: string): ActionResult<LeadNote> => {
+    const trimmed = body.trim();
+    if (!trimmed) return { ok: false, error: 'Note cannot be empty.' };
+    const note: LeadNote = {
+      id: uid('note'),
+      body: trimmed,
+      createdAt: new Date().toISOString(),
+      author: actorRef.current,
+    };
+    setData((current) => ({
+      ...current,
+      leads: current.leads.map((lead) =>
+        lead.id === leadId
+          ? {
+              ...lead,
+              notes: [note, ...lead.notes],
+              activities: [activity('note', 'Added a note', actorRef.current), ...lead.activities],
+            }
+          : lead,
+      ),
+    }));
+    return { ok: true, data: note };
+  }, []);
+
+  const deleteNote = useCallback((leadId: string, noteId: string) => {
+    setData((current) => ({
+      ...current,
+      leads: current.leads.map((lead) =>
+        lead.id === leadId
+          ? {
+              ...lead,
+              notes: lead.notes.filter((note) => note.id !== noteId),
+              activities: [
+                activity('updated', 'Deleted a note', actorRef.current),
+                ...lead.activities,
+              ],
+            }
+          : lead,
+      ),
+    }));
+  }, []);
+
+  const logContact = useCallback(
+    (leadId: string, channel: 'call' | 'whatsapp' | 'email' | 'website') => {
+      const labels = {
+        call: 'Logged an outbound call',
+        whatsapp: 'Opened WhatsApp conversation',
+        email: 'Opened email composer',
+        website: 'Opened restaurant website',
+      };
+      setData((current) => ({
+        ...current,
+        leads: current.leads.map((lead) =>
+          lead.id === leadId
+            ? {
+                ...lead,
+                lastContactedAt: new Date().toISOString(),
+                activities: [
+                  activity('contacted', labels[channel], actorRef.current),
+                  ...lead.activities,
+                ],
+              }
+            : lead,
+        ),
+      }));
+    },
+    [],
+  );
+
+  const addRestaurantToLeads = useCallback(
+    (restaurant: Restaurant): AddLeadResult =>
+      addLead({
+        name: restaurant.name,
+        category: restaurant.category,
+        phone: restaurant.phone,
+        email: restaurant.email,
+        website: restaurant.website,
+        address: restaurant.address,
+        city: restaurant.city,
+        area: restaurant.area,
+        lat: restaurant.lat,
+        lng: restaurant.lng,
+        rating: restaurant.rating,
+        reviewCount: restaurant.reviewCount,
+        status: 'New',
+        source: 'Google Places (Demo)',
+        restaurantId: restaurant.id,
+      }),
+    [addLead],
+  );
+
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setData((current) => {
+      const settings: AppSettings = {
+        ...current.settings,
+        ...patch,
+        profile: { ...current.settings.profile, ...patch.profile },
+        business: { ...current.settings.business, ...patch.business },
+        scoring: { ...current.settings.scoring, ...patch.scoring },
+        export: { ...current.settings.export, ...patch.export },
+      };
+      const scoringChanged =
+        JSON.stringify(settings.scoring) !== JSON.stringify(current.settings.scoring);
+      return {
+        ...current,
+        settings,
+        leads: scoringChanged
+          ? current.leads.map((lead) => withScore(lead, settings))
+          : current.leads,
+      };
+    });
+  }, []);
+
+  const resetWorkspace = useCallback(() => {
+    clearAppData();
+    const fresh = createInitialData();
+    setData(fresh);
+  }, []);
+
+  const getLeadById = useCallback(
+    (id: string) => data.leads.find((lead) => lead.id === id),
+    [data.leads],
+  );
+
+  const getLeadForRestaurant = useCallback(
+    (restaurantId: string) =>
+      data.leads.find((lead) => lead.restaurantId === restaurantId) ??
+      data.leads.find(
+        (lead) =>
+          lead.name.toLowerCase() ===
+          data.restaurants.find((restaurant) => restaurant.id === restaurantId)?.name.toLowerCase(),
+      ),
+    [data.leads, data.restaurants],
+  );
+
+  const value = useMemo<AppDataContextValue>(
+    () => ({
+      data,
+      restaurants: data.restaurants,
+      leads: data.leads,
+      settings: data.settings,
+      addLead,
+      updateLead,
+      deleteLead,
+      bulkUpdateStatus,
+      bulkDelete,
+      changeStatus,
+      addNote,
+      deleteNote,
+      logContact,
+      addRestaurantToLeads,
+      updateSettings,
+      resetWorkspace,
+      getLeadById,
+      getLeadForRestaurant,
+    }),
+    [
+      data,
+      addLead,
+      updateLead,
+      deleteLead,
+      bulkUpdateStatus,
+      bulkDelete,
+      changeStatus,
+      addNote,
+      deleteNote,
+      logContact,
+      addRestaurantToLeads,
+      updateSettings,
+      resetWorkspace,
+      getLeadById,
+      getLeadForRestaurant,
+    ],
+  );
+
+  return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
+}
+
+export function useAppData(): AppDataContextValue {
+  const context = useContext(AppDataContext);
+  if (!context) throw new Error('useAppData must be used inside AppDataProvider');
+  return context;
+}

@@ -1,0 +1,203 @@
+# Restaurant Intelligence
+
+A full-stack workspace for restaurant discovery and lead management, built around the Kenyan market. It is a single-user tool for one operator and their AI assistant: search venues on a map, score and qualify leads, manage a pipeline, track notes and activity, and monitor performance from one private workspace.
+
+> **Demo data notice:** every venue, address, phone number, email and person in this project is fictional. Email addresses use reserved `example.com` domains and phone numbers are synthetic. Nothing here is intended for real outreach.
+
+---
+
+## Highlights
+
+- **Discovery** — search a 40-venue demo dataset by city, category, rating and contactability, with results on an interactive OpenStreetMap.
+- **Explainable lead scoring** — every lead scores 0–100 from rating, review volume, contactability, category fit and data completeness. Weights are editable in Settings, and all leads are recalculated when they change.
+- **CRM** — lead list with filters, search, sorting, bulk status actions, CSV export and detailed lead records.
+- **Lead detail** — contact actions (call, WhatsApp, email, website), notes, audit-style activity timeline, score breakdown and a location map.
+- **Pipeline** — stage board grouped by New → Contacted → Interested → Follow-up → Converted / Rejected.
+- **Map explorer** — city-wide restaurant map with filters and quick lead creation.
+- **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
+- **Settings** — personal profile, business details, default search city, scoring weights, export preferences, workspace backup and demo reset.
+- **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly.
+
+## Stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React 18, TypeScript, Vite, Tailwind CSS, React Router 7, Recharts, Leaflet / React Leaflet, Lucide |
+| Backend | Node.js 20+, Express 4, TypeScript, Mongoose 9 |
+| Database | MongoDB |
+| Tooling | npm workspaces, tsx, Docker, Docker Compose |
+
+## Project structure
+
+```
+restaurant-intelligence/
+├── client/                 # React + Vite application
+│   ├── src/
+│   │   ├── components/     # UI, layout, charts, maps, lead widgets
+│   │   ├── context/        # Workspace data + toast providers
+│   │   ├── data/           # Deterministic demo seed data
+│   │   ├── lib/            # Selectors, formatting, navigation, constants
+│   │   ├── pages/          # Dashboard, Discovery, Leads, Pipeline, Map, Analytics, Settings
+│   │   └── services/       # Scoring, discovery, CSV, API client, LocalStorage
+│   └── vite.config.ts
+├── server/
+│   ├── src/
+│   │   ├── config/         # Environment configuration
+│   │   ├── data/           # Seed data shared by the API
+│   │   ├── middleware/     # Logging, 404 and error handling
+│   │   ├── models/         # Mongoose schemas
+│   │   ├── routes/         # REST endpoints
+│   │   └── services/       # Scoring and settings services
+│   └── scripts/smoke.ts    # End-to-end API smoke test
+├── scripts/                # install / dev / seed helpers
+├── Dockerfile
+└── docker-compose.yml
+```
+
+## Quick start
+
+### Option A — Docker (recommended)
+
+```bash
+cp .env.example .env          # optional: change ports
+docker compose up --build
+```
+
+Open **http://localhost:4000**. Express serves the built React app and the API from one container, backed by MongoDB.
+
+### Option B — Local development
+
+Requirements: Node.js 20+, npm 10+, and MongoDB running locally (or a connection string to a hosted instance).
+
+```bash
+./scripts/install.sh
+# or: npm install && cp server/.env.example server/.env && cp client/.env.example client/.env
+
+npm run dev
+```
+
+- Client: **http://localhost:5173** (Vite proxies `/api` to the server)
+- API: **http://localhost:4000**
+- Health: **http://localhost:4000/health**
+
+The server inserts the demo workspace automatically on first start (`SEED_ON_START=true`).
+
+> This development machine has no AVX CPU support, so local MongoDB must be 4.4 or older (MongoDB 5+ crashes with `SIGILL`). The Docker Compose file pins `mongo:4.4` for that reason. On a modern host, switch the image to `mongo:7`.
+
+## Environment variables
+
+### Server (`server/.env`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `4000` | API port |
+| `NODE_ENV` | `development` | Runtime mode |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/restaurant-intelligence` | MongoDB connection |
+| `CLIENT_ORIGIN` | `http://localhost:5173` | Allowed CORS origins (comma-separated, `*` for any) |
+| `SEED_ON_START` | `true` | Insert demo data when the workspace is empty |
+| `SERVE_CLIENT` | `true` in production | Serve `client/dist` from Express |
+| `CLIENT_DIST` | `../client/dist` | Path to the built client |
+
+### Client (`client/.env`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_API_URL` | empty | Absolute API URL. Leave blank for the Vite proxy or same-origin production host. |
+
+## Commands
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Run API and client together |
+| `npm run dev:client` | Run only the Vite client |
+| `npm run dev:server` | Run only the Express API with watch mode |
+| `npm run build` | Type-check and build both workspaces |
+| `npm run typecheck` | Type-check client and server |
+| `npm start` | Run the compiled API (`server/dist`) |
+| `npm run seed` | Force-restore the demo workspace |
+| `npm run smoke` | End-to-end API test against in-memory MongoDB |
+
+## API reference
+
+All routes are prefixed with `/api`.
+
+| Method | Route | Description |
+| --- | --- | --- |
+| `GET` | `/health` | Service and database status |
+| `GET` | `/workspace` | Full workspace: restaurants, leads, settings |
+| `PUT` | `/workspace` | Replace the full workspace snapshot |
+| `POST` | `/workspace/reset` | Re-seed the demo workspace |
+| `GET` | `/restaurants` | Filter by `q`, `city`, `category`, `minRating`, `hasPhone`, `hasWebsite` |
+| `GET` | `/restaurants/:id` | Single restaurant |
+| `GET` | `/leads` | Filter by `q`, `status`, `city`, `category`, `minScore`; sort with `sort=recent\|oldest\|name\|rating\|score` |
+| `GET` | `/leads/:id` | Lead plus linked restaurant |
+| `POST` | `/leads` | Create a lead, calculate its score and record activities |
+| `PATCH` | `/leads/:id` | Update fields, append status activity and re-score |
+| `DELETE` | `/leads/:id` | Delete a lead |
+| `POST` | `/leads/:id/notes` | Add a note |
+| `DELETE` | `/leads/:id/notes/:noteId` | Delete a note |
+| `POST` | `/leads/:id/contact` | Log contact (`call`, `whatsapp`, `email`, `website`) |
+| `POST` | `/leads/bulk` | Bulk `status` or `delete` |
+| `GET` | `/settings` | Workspace settings |
+| `PATCH` | `/settings` | Update settings; scoring changes recalculate every lead |
+| `GET` | `/analytics/summary` | Pipeline, city and category aggregates |
+| `GET` | `/analytics/acquisition` | Monthly lead and conversion counts |
+
+Example:
+
+```bash
+curl http://localhost:4000/api/leads?status=Interested
+curl -X POST http://localhost:4000/api/workspace/reset
+```
+
+## Lead scoring
+
+The scoring engine is deterministic and explainable. Each factor contributes points up to its configured weight (default weights total 100):
+
+| Factor | Default weight | Signal |
+| --- | --- | --- |
+| Google rating | 25 | Rating ÷ 5 |
+| Review volume | 20 | Logarithmic, saturating around 500 reviews |
+| Contactability | 20 | Phone 50%, website 30%, email 20% |
+| Category fit | 15 | Segment affinity for a restaurant POS |
+| Completeness | 20 | Address, city, coordinates, phone, website, email |
+
+Scores ≥ 80 are **High Potential**, ≥ 60 **Medium Potential**, otherwise **Low Potential**. Updating weights in Settings recalculates all existing leads.
+
+## Persistence model
+
+1. The client renders immediately from a LocalStorage snapshot, falling back to bundled demo data on first visit.
+2. On load it requests `GET /api/workspace`. When the API has data, MongoDB becomes the source of truth.
+3. Edits are debounced, saved to LocalStorage, and synced to the API as a coalesced full-workspace snapshot (`PUT /api/workspace`). If the API is unavailable, sync is disabled for that session and the demo continues offline.
+
+This keeps the prototype responsive without hiding the real server/database layer.
+
+## Testing
+
+```bash
+npm run typecheck
+npm run build
+npm run smoke
+```
+
+`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds it, boots the Express app, and exercises 17 checks covering health, workspace loading, filtering, lead creation/scoring/idempotency, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, reset and 404 handling.
+
+On a host without AVX, run:
+
+```bash
+MONGOMS_VERSION=4.4.29 npm run smoke
+```
+
+MongoDB 4.4 binaries need OpenSSL 1.1 (`libssl1.1`), which newer distributions no longer ship. Install the package or provide it via `LD_LIBRARY_PATH`.
+
+## Production notes
+
+- The Docker image builds both workspaces, prunes dev dependencies, runs as the non-root `node` user and serves the SPA from Express.
+- Use a real MongoDB deployment (Atlas or a managed cluster) and set `MONGODB_URI`, `CLIENT_ORIGIN` and `SERVE_CLIENT` accordingly.
+- For horizontal scaling, replace the full-snapshot `PUT /api/workspace` sync with per-entity mutations (the REST routes already support them) or add optimistic concurrency.
+- The scoring engine is intentionally rule-based. `server/src/services/leadScoring.ts` exposes an engine interface so an AI or ML scorer can be swapped in without touching the API surface.
+- Authentication, multi-tenancy, rate limiting and audit retention are out of scope for this prototype.
+
+## License
+
+MIT — demo/prototype use.

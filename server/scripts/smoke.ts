@@ -1,0 +1,203 @@
+/**
+ * End-to-end API smoke test against an ephemeral MongoDB instance.
+ * Run with: npx tsx scripts/smoke.ts
+ */
+import assert from 'node:assert/strict';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import type { AddressInfo } from 'node:net';
+import { connectDatabase, disconnectDatabase } from '../src/lib/db';
+import { seedDatabase } from '../src/data/seed';
+import { createApp } from '../src/app';
+
+const results: string[] = [];
+
+function ok(name: string): void {
+  results.push(name);
+  console.log(`  ✓ ${name}`);
+}
+
+async function json<T>(path: string, init?: RequestInit): Promise<{ status: number; body: T }> {
+  const response = await fetch(base + path, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  const body = (await response.json().catch(() => null)) as T;
+  return { status: response.status, body };
+}
+
+let base = '';
+
+async function main(): Promise<void> {
+  console.log('Starting in-memory MongoDB…');
+  const mongo = await MongoMemoryServer.create();
+  await connectDatabase(mongo.getUri());
+  await seedDatabase(true);
+
+  const server = createApp().listen(0);
+  await new Promise<void>((resolve) => server.once('listening', () => resolve()));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  console.log(`API listening on ${base}\n`);
+
+  const health = await json<{ status: string; database: string }>('/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.body.database, 'connected');
+  ok('GET /health reports a connected database');
+
+  const workspace = await json<{
+    restaurants: unknown[];
+    leads: Array<{ id: string; name: string; score: number; status: string }>;
+    settings: { scoring: Record<string, number> };
+  }>('/api/workspace');
+  assert.equal(workspace.status, 200);
+  assert.equal(workspace.body.restaurants.length, 40);
+  assert.equal(workspace.body.leads.length, 32);
+  assert.equal(
+    Object.values(workspace.body.settings.scoring).reduce((sum, value) => sum + value, 0),
+    100,
+  );
+  ok('GET /api/workspace returns seeded restaurants, leads and settings');
+
+  const lead = workspace.body.leads[0];
+  assert.ok(lead.score >= 0 && lead.score <= 100);
+  ok('Seeded leads carry calculated scores');
+
+  const cityFilter = await json<{ restaurants: Array<{ city: string }>; total: number }>(
+    '/api/restaurants?city=Mombasa&minRating=4.3',
+  );
+  assert.ok(cityFilter.body.restaurants.length > 0);
+  assert.ok(cityFilter.body.restaurants.every((restaurant) => restaurant.city === 'Mombasa'));
+  ok('GET /api/restaurants filters by city and rating');
+
+  const leadFilter = await json<{ leads: Array<{ status: string }>; total: number }>(
+    '/api/leads?status=Converted',
+  );
+  assert.ok(leadFilter.body.leads.length > 0);
+  assert.ok(leadFilter.body.leads.every((item) => item.status === 'Converted'));
+  ok('GET /api/leads filters by pipeline status');
+
+  const created = await json<{ lead: { id: string; name: string; score: number } }>('/api/leads', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Smoke Test Kitchen',
+      category: 'Kenyan',
+      phone: '+254 700 999 000',
+      email: 'hello@smoke.example.com',
+      website: 'https://smoke.example.com',
+      address: '1 Test Road, Nairobi',
+      city: 'Nairobi',
+      area: 'Westlands',
+      lat: -1.26,
+      lng: 36.8,
+      rating: 4.6,
+      reviewCount: 320,
+      status: 'New',
+      source: 'Manual',
+      initialNote: 'Created by the smoke test.',
+    }),
+  });
+  assert.equal(created.status, 201);
+  assert.ok(created.body.lead.score > 60);
+  ok(`POST /api/leads creates and scores a lead (${created.body.lead.score}/100)`);
+
+  const duplicate = await json<{ existed: boolean }>('/api/leads', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Smoke Test Kitchen',
+      category: 'Kenyan',
+      address: '1 Test Road, Nairobi',
+      city: 'Nairobi',
+      lat: -1.26,
+      lng: 36.8,
+      rating: 4.6,
+      reviewCount: 320,
+      source: 'Manual',
+    }),
+  });
+  assert.equal(duplicate.body.existed, true);
+  ok('POST /api/leads is idempotent by business name');
+
+  const patched = await json<{ lead: { status: string; activities: Array<{ type: string }> } }>(
+    `/api/leads/${created.body.lead.id}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'Interested' }),
+    },
+  );
+  assert.equal(patched.body.lead.status, 'Interested');
+  assert.equal(patched.body.lead.activities[0]?.type, 'status');
+  ok('PATCH /api/leads/:id changes status and records an activity');
+
+  const noted = await json<{ note: { body: string } }>(`/api/leads/${created.body.lead.id}/notes`, {
+    method: 'POST',
+    body: JSON.stringify({ body: 'Follow up on Tuesday.' }),
+  });
+  assert.equal(noted.status, 201);
+  assert.equal(noted.body.note.body, 'Follow up on Tuesday.');
+  ok('POST /api/leads/:id/notes appends a note');
+
+  const contacted = await json<{ lead: { lastContactedAt?: string } }>(
+    `/api/leads/${created.body.lead.id}/contact`,
+    { method: 'POST', body: JSON.stringify({ channel: 'call' }) },
+  );
+  assert.ok(contacted.body.lead.lastContactedAt);
+  ok('POST /api/leads/:id/contact stamps last contacted time');
+
+  const invalidSettings = await json<{ error: string }>('/api/settings', {
+    method: 'PATCH',
+    body: JSON.stringify({ scoring: { rating: 50 } }),
+  });
+  assert.equal(invalidSettings.status, 400);
+  ok('PATCH /api/settings rejects scoring weights that do not total 100');
+
+  const validSettings = await json<{ recalculatedLeads: boolean }>('/api/settings', {
+    method: 'PATCH',
+    body: JSON.stringify({
+      scoring: { rating: 30, reviews: 20, contact: 15, category: 15, completeness: 20 },
+    }),
+  });
+  assert.equal(validSettings.body.recalculatedLeads, true);
+  ok('PATCH /api/settings accepts valid weights and recalculates leads');
+
+  const bulk = await json<{ action: string; updated: number }>('/api/leads/bulk', {
+    method: 'POST',
+    body: JSON.stringify({ ids: [created.body.lead.id], action: 'status', status: 'Follow-up' }),
+  });
+  assert.equal(bulk.body.action, 'status');
+  assert.equal(bulk.body.updated, 1);
+  ok('POST /api/leads/bulk updates status in bulk');
+
+  const summary = await json<{ leads: { total: number; byStatus: Record<string, number> } }>(
+    '/api/analytics/summary',
+  );
+  assert.ok(summary.body.leads.total > 30);
+  assert.ok(summary.body.leads.byStatus.New > 0);
+  ok('GET /api/analytics/summary aggregates pipeline metrics');
+
+  const synced = await json<{ data: { leads: unknown[] } }>('/api/workspace', {
+    method: 'PUT',
+    body: JSON.stringify(workspace.body),
+  });
+  assert.equal(synced.status, 200);
+  assert.equal(synced.body.data.leads.length, 32);
+  ok('PUT /api/workspace restores a full snapshot');
+
+  const reset = await json<{ data: { leads: unknown[] } }>('/api/workspace/reset', { method: 'POST' });
+  assert.equal(reset.status, 200);
+  assert.equal(reset.body.data.leads.length, 32);
+  ok('POST /api/workspace/reset reseeds the demo workspace');
+
+  const missing = await json<{ error: string }>('/api/leads/does-not-exist');
+  assert.equal(missing.status, 404);
+  ok('Unknown lead ids return a 404 JSON error');
+
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await disconnectDatabase();
+  await mongo.stop();
+
+  console.log(`\nAll ${results.length} API checks passed.`);
+}
+
+main().catch((error) => {
+  console.error('\nSmoke test failed:', error);
+  process.exit(1);
+});
