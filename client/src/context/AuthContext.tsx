@@ -13,7 +13,8 @@ import {
   logoutSession,
   type SessionState,
 } from '@/services/authService';
-import { ApiError, resetSyncQueue, UNAUTHORIZED_EVENT } from '@/services/api';
+import { ApiError, UNAUTHORIZED_EVENT } from '@/services/api';
+import { clearWorkspaceSync } from '@/services/workspaceSync';
 
 type AuthStatus = 'loading' | 'ready';
 
@@ -73,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authRequired: current?.authRequired ?? true,
         expiresAt: null,
       }));
-      resetSyncQueue();
+      clearWorkspaceSync();
     };
 
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -107,7 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Signing out locally is still correct if the API is unreachable.
     }
-    resetSyncQueue();
+    clearWorkspaceSync();
     setSession({ authenticated: false, authRequired: true, expiresAt: null });
   }, []);
 

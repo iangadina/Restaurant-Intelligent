@@ -19,7 +19,14 @@ import type {
   Restaurant,
 } from '@/types';
 import { createInitialData, clearAppData, loadAppData, saveAppData } from '@/services/storage';
-import { fetchWorkspaceFromApi, queueWorkspaceSync } from '@/services/api';
+import { fetchWorkspaceFromApi } from '@/services/api';
+import {
+  initWorkspaceSync,
+  requestWorkspaceSync,
+  resetRemoteWorkspace,
+  setWorkspaceSyncHandlers,
+} from '@/services/workspaceSync';
+import { useToast } from '@/context/ToastContext';
 import { scoreLead } from '@/services/leadScoringService';
 import { uid } from '@/lib/utils';
 import { makeActivity } from '@/data/leads';
@@ -70,6 +77,7 @@ function withScore(lead: Lead, settings: AppSettings): Lead {
 export function AppDataProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<AppData>(() => loadAppData() ?? createInitialData());
   const [remoteReady, setRemoteReady] = useState(false);
+  const toast = useToast();
   const actor = data.settings.profile.name;
   const actorRef = useRef(actor);
   actorRef.current = actor;
@@ -79,10 +87,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     fetchWorkspaceFromApi().then((remote) => {
-      if (cancelled) return;
-      if (remote && (remote.restaurants.length > 0 || remote.leads.length > 0)) {
-        setData(remote);
-      }
+      if (cancelled || !remote) return;
+      initWorkspaceSync(remote);
+      setData(remote);
       setRemoteReady(true);
     });
     return () => {
@@ -90,11 +97,34 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Debounced persistence: LocalStorage always, API when the backend is online.
+  // Keep the sync layer's handlers pointed at the latest component state.
+  useEffect(() => {
+    const replaceLead = (lead: Lead) => {
+      setData((current) => ({
+        ...current,
+        leads: current.leads.map((item) => (item.id === lead.id ? lead : item)),
+      }));
+    };
+
+    setWorkspaceSyncHandlers({
+      onLeadSynced: replaceLead,
+      onLeadConflict: (lead) => {
+        replaceLead(lead);
+        toast.info(
+          'Lead merged from another session',
+          `${lead.name} was updated elsewhere. Notes and activity were combined.`,
+        );
+      },
+    });
+
+    return () => setWorkspaceSyncHandlers({});
+  }, [toast]);
+
+  // Debounced persistence: LocalStorage always, per-entity API sync when online.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       saveAppData(data);
-      if (remoteReady) queueWorkspaceSync(data);
+      if (remoteReady) requestWorkspaceSync(data);
     }, 250);
     return () => window.clearTimeout(timer);
   }, [data, remoteReady]);
@@ -347,7 +377,12 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     clearAppData();
     const fresh = createInitialData();
     setData(fresh);
-  }, []);
+    if (remoteReady) {
+      void resetRemoteWorkspace().then((remote) => {
+        if (remote) setData(remote);
+      });
+    }
+  }, [remoteReady]);
 
   const getLeadById = useCallback(
     (id: string) => data.leads.find((lead) => lead.id === id),

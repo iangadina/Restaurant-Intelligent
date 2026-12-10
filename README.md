@@ -17,7 +17,7 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 - **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
 - **Settings** — personal profile, business details, default search city, scoring weights, export preferences, workspace backup and demo reset.
 - **Private by default** — single-owner password login with signed, httpOnly session cookies, Helmet security headers and API rate limiting.
-- **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly, and failed syncs retry with exponential backoff.
+- **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly. Edits sync per lead with optimistic concurrency, conflict merges and exponential backoff.
 
 ## Stack
 
@@ -151,6 +151,7 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `GET` | `/leads` | Filter by `q`, `status`, `city`, `category`, `minScore`; sort with `sort=recent\|oldest\|name\|rating\|score` |
 | `GET` | `/leads/:id` | Lead plus linked restaurant |
 | `POST` | `/leads` | Create a lead, calculate its score and record activities |
+| `PUT` | `/leads/:id` | Upsert a full lead using a client-supplied id and optional `expectedUpdatedAt` (409 on a stale version) |
 | `PATCH` | `/leads/:id` | Update fields, append status activity and re-score |
 | `DELETE` | `/leads/:id` | Delete a lead |
 | `POST` | `/leads/:id/notes` | Add a note |
@@ -196,10 +197,15 @@ Scores ≥ 80 are **High Potential**, ≥ 60 **Medium Potential**, otherwise **L
 ## Persistence model
 
 1. The client renders immediately from a LocalStorage snapshot, falling back to bundled demo data on first visit.
-2. On load it requests `GET /api/workspace`. When the API has data, MongoDB becomes the source of truth.
-3. Edits are debounced, saved to LocalStorage, and synced to the API as a coalesced full-workspace snapshot (`PUT /api/workspace`). If a sync fails, it retries with exponential backoff; an expired session stops syncing and asks you to sign in again.
+2. On load it requests `GET /api/workspace`. When the API answers, MongoDB becomes the source of truth and its records become the sync baseline.
+3. Each edit is debounced and saved to LocalStorage. The sync layer then diffs against the baseline and sends only what changed:
+   - changed or new leads go to `PUT /api/leads/:id` using a client-generated id;
+   - deleted leads go to `DELETE /api/leads/:id`;
+   - settings go to `PATCH /api/settings`.
+4. Every lead write carries the last known `updatedAt`. If another session changed the same lead first, the API returns `409` with the current record; the client merges notes and activity, keeps the local scalar edits and retries once. Other leads are unaffected.
+5. Failed syncs retry with exponential backoff. An expired session stops syncing and returns you to the login screen.
 
-This keeps the prototype responsive without hiding the real server/database layer.
+The full-snapshot `PUT /api/workspace` route remains for demo resets and API consumers, but the browser no longer uses it for normal edits.
 
 ## Testing
 
@@ -208,13 +214,14 @@ npm run typecheck
 npm test
 npm run build
 npm run smoke
+npm run smoke:auth
 ```
 
 `npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens and security configuration.
 
 `npm run smoke:auth` boots the API with a password configured and verifies that protected routes reject anonymous requests, login issues a session cookie, and logout clears it.
 
-`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds it, boots the Express app, and exercises 20 checks covering health, session state, workspace loading, filtering, lead creation/scoring/idempotency, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, reset, 404 handling and both demo and live-ready discovery endpoints.
+`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds it, boots the Express app, and exercises 26 checks covering health, session state, workspace loading, filtering, lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, reset, 404 handling and both demo and live-ready discovery endpoints.
 
 GitHub Actions runs typecheck, unit tests, build and smoke on every push and pull request (`.github/workflows/ci.yml`).
 
@@ -232,7 +239,7 @@ MongoDB 4.4 binaries need OpenSSL 1.1 (`libssl1.1`), which newer distributions n
 - **Set `AUTH_PASSWORD` and a long random `SESSION_SECRET` before deploying.** Production refuses to start without auth unless `AUTH_DISABLED=true` is set explicitly.
 - Use a real MongoDB deployment (Atlas or a managed cluster) and set `MONGODB_URI`, `CLIENT_ORIGIN` and `SERVE_CLIENT` accordingly.
 - Put the API behind HTTPS so the session cookie is sent with `Secure`.
-- For heavier multi-device editing, replace the full-snapshot `PUT /api/workspace` sync with per-entity mutations (the REST routes already support them) or add optimistic concurrency.
+- Per-lead writes use optimistic concurrency and merge note/activity conflicts. Workspace settings remain last-write-wins, which is fine for a single owner; add versioning there if multiple sessions edit settings at the same time.
 - Set `GOOGLE_PLACES_API_KEY` to enable live discovery. Results are cached in memory for five minutes to limit quota use.
 - The scoring engine is intentionally rule-based. `server/src/services/leadScoring.ts` exposes an engine interface so an AI or ML scorer can be swapped in without touching the API surface.
 - Multi-tenancy and bite-sized audit retention are out of scope; this is a private single-owner workspace.

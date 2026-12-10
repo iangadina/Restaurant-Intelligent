@@ -19,9 +19,9 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <AuthGate>
-          <AppDataProvider>
-            <ToastProvider>
+        <ToastProvider>
+          <AuthGate>
+            <AppDataProvider>
               <BrowserRouter>
                 <Routes>
                   <Route element={<AppLayout />}>
@@ -37,9 +37,9 @@ export default function App() {
                   </Route>
                 </Routes>
               </BrowserRouter>
-            </ToastProvider>
-          </AppDataProvider>
-        </AuthGate>
+            </AppDataProvider>
+          </AuthGate>
+        </ToastProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

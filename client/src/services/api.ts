@@ -14,15 +14,25 @@ export interface ApiHealth {
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly payload?: unknown;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, payload?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.payload = payload;
   }
 }
 
 export const UNAUTHORIZED_EVENT = 'ri:unauthorized';
+
+function payloadMessage(payload: unknown, fallback: string): string {
+  if (payload && typeof payload === 'object' && 'error' in payload) {
+    const message = (payload as { error?: unknown }).error;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback;
+}
 
 /** Shared JSON request helper. Sends session cookies and normalises errors. */
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -37,7 +47,18 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    const error = new ApiError(response.status, text || response.statusText);
+    let payload: unknown;
+    try {
+      payload = text ? JSON.parse(text) : undefined;
+    } catch {
+      payload = undefined;
+    }
+
+    const error = new ApiError(
+      response.status,
+      payloadMessage(payload, text || response.statusText),
+      payload,
+    );
 
     // Let the auth gate know the session expired (but not for login attempts).
     if (response.status === 401 && !path.startsWith('/api/auth/')) {
@@ -70,76 +91,4 @@ export async function checkApiHealth(): Promise<ApiHealth | null> {
   } catch {
     return null;
   }
-}
-
-let pendingSave: AppData | null = null;
-let sending = false;
-let retryTimer: number | null = null;
-let retryDelay = 1_000;
-const MAX_RETRY_DELAY = 30_000;
-
-function scheduleRetry(): void {
-  if (retryTimer !== null) return;
-  retryTimer = window.setTimeout(() => {
-    retryTimer = null;
-    void flushSaves();
-  }, retryDelay);
-  retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY);
-}
-
-async function flushSaves(): Promise<void> {
-  if (sending || !pendingSave) return;
-  sending = true;
-
-  while (pendingSave) {
-    const snapshot = pendingSave;
-    pendingSave = null;
-
-    try {
-      await apiRequest<{ syncedAt: string }>('/api/workspace', {
-        method: 'PUT',
-        body: JSON.stringify(snapshot),
-      });
-      retryDelay = 1_000;
-    } catch (error) {
-      // A missing session is terminal until the user signs back in; the auth
-      // gate already surfaced the login screen via the unauthorized event.
-      if (error instanceof ApiError && error.status === 401) {
-        pendingSave = null;
-        break;
-      }
-
-      // Re-queue the snapshot unless a newer edit arrived while sending.
-      if (!pendingSave) pendingSave = snapshot;
-      console.info('[api] workspace sync failed, retrying with backoff.', error);
-      scheduleRetry();
-      break;
-    }
-  }
-
-  sending = false;
-}
-
-/**
- * Persists the latest workspace snapshot to the API. Calls are coalesced: only
- * the most recent snapshot is sent, and failed syncs retry with exponential
- * backoff instead of disabling persistence for the rest of the session.
- */
-export function queueWorkspaceSync(data: AppData): void {
-  pendingSave = data;
-  void flushSaves();
-}
-
-/** Drops any queued snapshot, e.g. after signing out. */
-export function resetSyncQueue(): void {
-  pendingSave = null;
-  retryDelay = 1_000;
-  if (retryTimer !== null) {
-    window.clearTimeout(retryTimer);
-    retryTimer = null;
-  }
-}
-
-export function hasPendingSync(): boolean {
-  return pendingSave !== null || sending;
 }

@@ -104,6 +104,8 @@ export interface Lead {
   notes: LeadNote[];
   activities: LeadActivity[];
   source: LeadSource;
+  /** Server-side version stamp used for optimistic concurrency. */
+  updatedAt?: string;
 }
 
 export interface ScoringWeights {

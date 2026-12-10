@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { Lead, LeadStatus, ScoringWeights } from '../types';
+import type { ActivityType, Lead, LeadActivity, LeadNote, LeadStatus, ScoringWeights } from '../types';
 import { LeadModel } from '../models/Lead';
 import { RestaurantModel } from '../models/Restaurant';
 import {
@@ -70,6 +70,55 @@ function applyLeadFields(target: LeadLike, body: LeadLike): void {
   if (body.lastContactedAt !== undefined) {
     target.lastContactedAt = optionalString(body.lastContactedAt, { max: 60 });
   }
+}
+
+const ACTIVITY_TYPES: readonly ActivityType[] = [
+  'created',
+  'status',
+  'note',
+  'contacted',
+  'export',
+  'updated',
+];
+
+function sanitizeNotes(value: unknown): LeadNote[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 500).flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const note = item as Record<string, unknown>;
+    const body = optionalString(note.body, { max: 4000 });
+    if (!body) return [];
+    return [
+      {
+        id: optionalString(note.id, { max: 80 }) ?? uid('note'),
+        body,
+        createdAt: optionalString(note.createdAt, { max: 60 }) ?? new Date().toISOString(),
+        author: optionalString(note.author, { max: 120 }) ?? 'Owner',
+      },
+    ];
+  });
+}
+
+function sanitizeActivities(value: unknown): LeadActivity[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 2000).flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const activity = item as Record<string, unknown>;
+    const message = optionalString(activity.message, { max: 1000 });
+    if (!message) return [];
+    const type = (ACTIVITY_TYPES as readonly string[]).includes(String(activity.type))
+      ? (activity.type as ActivityType)
+      : 'updated';
+    return [
+      {
+        id: optionalString(activity.id, { max: 80 }) ?? uid('act'),
+        type,
+        message,
+        createdAt: optionalString(activity.createdAt, { max: 60 }) ?? new Date().toISOString(),
+        actor: optionalString(activity.actor, { max: 120 }) ?? 'Owner',
+      },
+    ];
+  });
 }
 
 leadsRouter.get(
@@ -216,6 +265,75 @@ leadsRouter.post(
 
     const doc = await LeadModel.create(draft);
     res.status(201).json({ lead: toLead(doc.toObject()), existed: false });
+  }),
+);
+
+/**
+ * Upserts a complete lead supplied by the browser sync layer. Client ids are
+ * preserved so optimistic local records keep the same identity on the server.
+ * `expectedUpdatedAt` provides optimistic concurrency: a mismatch returns 409
+ * with the current server record so the client can merge and retry.
+ */
+leadsRouter.put(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const settings = await getWorkspaceSettings();
+    const id = req.params.id;
+    const payload = (req.body ?? {}) as LeadLike;
+    const incoming = (payload.lead && typeof payload.lead === 'object' ? payload.lead : payload) as LeadLike;
+    const force = payload.force === true;
+
+    let doc = await LeadModel.findOne({ id });
+
+    if (doc && !force) {
+      const expected = optionalString(payload.expectedUpdatedAt, { max: 60 });
+      const stored = doc.get('updatedAt') as Date | undefined;
+      if (expected && stored && stored.toISOString() !== expected) {
+        res.status(409).json({
+          error: 'This lead changed in another session',
+          lead: toLead(doc.toObject()),
+        });
+        return;
+      }
+    }
+
+    const now = new Date().toISOString();
+    const draft: LeadLike = {
+      id,
+      restaurantId: optionalString(incoming.restaurantId, { max: 80 }),
+      name: requireString(incoming.name, 'name', { max: 160 }),
+      category: enumValue(incoming.category, RESTAURANT_CATEGORIES, 'category'),
+      phone: optionalString(incoming.phone, { max: 60 }),
+      email: optionalString(incoming.email, { max: 160 }),
+      website: optionalString(incoming.website, { max: 300 }),
+      address: requireString(incoming.address, 'address', { max: 300 }),
+      city: enumValue(incoming.city, CITIES, 'city'),
+      area: optionalString(incoming.area, { max: 120 }),
+      lat: numberValue(incoming.lat, 'lat', { min: -90, max: 90 }),
+      lng: numberValue(incoming.lng, 'lng', { min: -180, max: 180 }),
+      rating: numberValue(incoming.rating ?? 0, 'rating', { min: 0, max: 5 }),
+      reviewCount: numberValue(incoming.reviewCount ?? 0, 'reviewCount', {
+        min: 0,
+        max: 10_000_000,
+      }),
+      status: enumValue(incoming.status ?? 'New', LEAD_STATUSES, 'status', 'New'),
+      discoveredAt: optionalString(incoming.discoveredAt, { max: 60 }) ?? now,
+      lastContactedAt: optionalString(incoming.lastContactedAt, { max: 60 }),
+      notes: sanitizeNotes(incoming.notes),
+      activities: sanitizeActivities(incoming.activities),
+      source: enumValue(incoming.source ?? 'Manual', LEAD_SOURCES, 'source', 'Manual'),
+    };
+    draft.score = computeScore(draft, settings.scoring);
+
+    const existed = Boolean(doc);
+    if (doc) {
+      doc.set(draft);
+      await doc.save();
+    } else {
+      doc = await LeadModel.create(draft);
+    }
+
+    res.status(existed ? 200 : 201).json({ lead: toLead(doc.toObject()), created: !existed });
   }),
 );
 

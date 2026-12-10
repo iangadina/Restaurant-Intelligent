@@ -148,6 +148,101 @@ async function main(): Promise<void> {
   assert.equal(patched.body.lead.activities[0]?.type, 'status');
   ok('PATCH /api/leads/:id changes status and records an activity');
 
+  const versioned = await json<{
+    lead: {
+      id: string;
+      status: string;
+      updatedAt?: string;
+      name: string;
+      category: string;
+      address: string;
+      city: string;
+      lat: number;
+      lng: number;
+      rating: number;
+      reviewCount: number;
+      source: string;
+      discoveredAt: string;
+      notes: unknown[];
+      activities: unknown[];
+    };
+  }>(`/api/leads/${created.body.lead.id}`);
+  assert.ok(versioned.body.lead.updatedAt);
+  ok('GET /api/leads/:id exposes the concurrency version');
+
+  const upserted = await json<{ lead: { status: string } }>(
+    `/api/leads/${created.body.lead.id}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        lead: { ...versioned.body.lead, status: 'Follow-up' },
+        expectedUpdatedAt: versioned.body.lead.updatedAt,
+      }),
+    },
+  );
+  assert.equal(upserted.status, 200);
+  assert.equal(upserted.body.lead.status, 'Follow-up');
+  ok('PUT /api/leads/:id upserts a full lead with the current version');
+
+  const stale = await json<{ error: string }>(`/api/leads/${created.body.lead.id}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      lead: { ...versioned.body.lead, status: 'Rejected' },
+      expectedUpdatedAt: versioned.body.lead.updatedAt,
+    }),
+  });
+  assert.equal(stale.status, 409);
+  ok('PUT /api/leads/:id rejects a stale version');
+
+  const forced = await json<{ lead: { status: string } }>(
+    `/api/leads/${created.body.lead.id}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        lead: { ...versioned.body.lead, status: 'Rejected' },
+        force: true,
+      }),
+    },
+  );
+  assert.equal(forced.status, 200);
+  assert.equal(forced.body.lead.status, 'Rejected');
+  ok('PUT /api/leads/:id can force an overwrite after a conflict');
+
+  const clientIdLead = await json<{ lead: { id: string }; created: boolean }>(
+    '/api/leads/lead_smoke_upsert',
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        lead: {
+          id: 'lead_smoke_upsert',
+          name: 'Upsert Test Kitchen',
+          category: 'Kenyan',
+          address: '2 Test Road, Nairobi',
+          city: 'Nairobi',
+          lat: -1.27,
+          lng: 36.81,
+          rating: 4.4,
+          reviewCount: 120,
+          status: 'New',
+          source: 'Manual',
+          discoveredAt: new Date().toISOString(),
+          notes: [],
+          activities: [],
+        },
+      }),
+    },
+  );
+  assert.equal(clientIdLead.status, 201);
+  assert.equal(clientIdLead.body.created, true);
+  assert.equal(clientIdLead.body.lead.id, 'lead_smoke_upsert');
+  ok('PUT /api/leads/:id creates a lead with a client-supplied id');
+
+  const removedClientLead = await json<{ deleted: string }>('/api/leads/lead_smoke_upsert', {
+    method: 'DELETE',
+  });
+  assert.equal(removedClientLead.status, 200);
+  ok('DELETE /api/leads/:id removes the upserted lead');
+
   const noted = await json<{ note: { body: string } }>(`/api/leads/${created.body.lead.id}/notes`, {
     method: 'POST',
     body: JSON.stringify({ body: 'Follow up on Tuesday.' }),
