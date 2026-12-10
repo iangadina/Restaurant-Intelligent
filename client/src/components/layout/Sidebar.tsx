@@ -3,6 +3,7 @@ import {
   ChevronsUpDown,
   ChevronLeft,
   Download,
+  LogOut,
   MapPin,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,6 +17,7 @@ import { Popover, MenuItem, MenuSeparator } from '@/components/ui/Popover';
 import { Avatar } from '@/components/ui/Avatar';
 import { insightNav, primaryNav, type NavItem } from '@/lib/navigation';
 import { useAppData } from '@/context/AppDataContext';
+import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { CITIES } from '@/types';
 import { cn } from '@/lib/utils';
@@ -98,6 +100,7 @@ export function Sidebar({
   onOpenSearch: () => void;
 }) {
   const { leads, settings, updateSettings } = useAppData();
+  const { logout } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const newLeads = leads.filter((lead) => lead.status === 'New').length;
@@ -368,6 +371,17 @@ export function Sidebar({
                   }}
                 >
                   Discover restaurants
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  icon={<LogOut className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    close();
+                    onCloseMobile();
+                    void logout();
+                  }}
+                >
+                  Sign out
                 </MenuItem>
               </>
             )}

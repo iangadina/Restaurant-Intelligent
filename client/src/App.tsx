@@ -1,7 +1,9 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/AppLayout';
+import { AuthGate } from '@/components/AuthGate';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AppDataProvider } from '@/context/AppDataContext';
+import { AuthProvider } from '@/context/AuthContext';
 import { ToastProvider } from '@/context/ToastContext';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { DiscoveryPage } from '@/pages/DiscoveryPage';
@@ -16,25 +18,29 @@ import { NotFoundPage } from '@/pages/NotFoundPage';
 export default function App() {
   return (
     <ErrorBoundary>
-      <AppDataProvider>
-        <ToastProvider>
-          <BrowserRouter>
-            <Routes>
-              <Route element={<AppLayout />}>
-                <Route index element={<DashboardPage />} />
-                <Route path="discover" element={<DiscoveryPage />} />
-                <Route path="leads" element={<LeadsPage />} />
-                <Route path="leads/:id" element={<LeadDetailPage />} />
-                <Route path="pipeline" element={<PipelinePage />} />
-                <Route path="map" element={<MapExplorerPage />} />
-                <Route path="analytics" element={<AnalyticsPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="*" element={<NotFoundPage />} />
-              </Route>
-            </Routes>
-          </BrowserRouter>
-        </ToastProvider>
-      </AppDataProvider>
+      <AuthProvider>
+        <AuthGate>
+          <AppDataProvider>
+            <ToastProvider>
+              <BrowserRouter>
+                <Routes>
+                  <Route element={<AppLayout />}>
+                    <Route index element={<DashboardPage />} />
+                    <Route path="discover" element={<DiscoveryPage />} />
+                    <Route path="leads" element={<LeadsPage />} />
+                    <Route path="leads/:id" element={<LeadDetailPage />} />
+                    <Route path="pipeline" element={<PipelinePage />} />
+                    <Route path="map" element={<MapExplorerPage />} />
+                    <Route path="analytics" element={<AnalyticsPage />} />
+                    <Route path="settings" element={<SettingsPage />} />
+                    <Route path="*" element={<NotFoundPage />} />
+                  </Route>
+                </Routes>
+              </BrowserRouter>
+            </ToastProvider>
+          </AppDataProvider>
+        </AuthGate>
+      </AuthProvider>
     </ErrorBoundary>
   );
 }

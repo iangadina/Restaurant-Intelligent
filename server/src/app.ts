@@ -1,13 +1,18 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config/env';
 import { isDatabaseReady } from './lib/db';
 import { errorHandler, notFoundHandler, requestLogger } from './middleware';
+import { requireAuth } from './middleware/auth';
+import { authRouter } from './routes/auth';
 import { workspaceRouter } from './routes/workspace';
 import { restaurantsRouter } from './routes/restaurants';
 import { leadsRouter } from './routes/leads';
+import { placesRouter } from './routes/places';
 import { settingsRouter } from './routes/settings';
 import { analyticsRouter } from './routes/analytics';
 
@@ -19,7 +24,15 @@ export function createApp() {
     .map((origin) => origin.trim())
     .filter(Boolean);
 
-  app.set('trust proxy', 1);
+  app.set('trust proxy', config.trustProxy ? 1 : false);
+  app.use(
+    helmet({
+      // The SPA loads Leaflet tiles and Google Fonts; a strict default CSP would
+      // block them. Security headers other than CSP are still applied.
+      contentSecurityPolicy: false,
+      crossOriginEmbedderPolicy: false,
+    }),
+  );
   app.use(
     cors({
       origin: allowedOrigins.includes('*') ? true : allowedOrigins,
@@ -38,6 +51,19 @@ export function createApp() {
     });
   });
 
+  // Authentication endpoints must stay reachable without a session.
+  app.use('/api/auth', authRouter);
+
+  const apiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 600,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Slow down and try again shortly.' },
+  });
+  app.use('/api', apiLimiter);
+  app.use('/api', requireAuth);
+
   app.get('/api', (_req, res) => {
     res.json({
       name: 'Restaurant Intelligence API',
@@ -47,6 +73,7 @@ export function createApp() {
         reset: 'POST /api/workspace/reset',
         restaurants: '/api/restaurants',
         leads: '/api/leads',
+        places: '/api/places/search',
         settings: '/api/settings',
         analytics: '/api/analytics/summary',
       },
@@ -56,6 +83,7 @@ export function createApp() {
   app.use('/api/workspace', workspaceRouter);
   app.use('/api/restaurants', restaurantsRouter);
   app.use('/api/leads', leadsRouter);
+  app.use('/api/places', placesRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/analytics', analyticsRouter);
 

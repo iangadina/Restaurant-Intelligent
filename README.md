@@ -8,7 +8,7 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 
 ## Highlights
 
-- **Discovery** — search a 40-venue demo dataset by city, category, rating and contactability, with results on an interactive OpenStreetMap.
+- **Discovery** — search the bundled 40-venue dataset by city, category, rating and contactability, with results on an interactive OpenStreetMap. Requests go through the API server, which switches to live Google Places automatically when `GOOGLE_PLACES_API_KEY` is set.
 - **Explainable lead scoring** — every lead scores 0–100 from rating, review volume, contactability, category fit and data completeness. Weights are editable in Settings, and all leads are recalculated when they change.
 - **CRM** — lead list with filters, search, sorting, bulk status actions, CSV export and detailed lead records.
 - **Lead detail** — contact actions (call, WhatsApp, email, website), notes, audit-style activity timeline, score breakdown and a location map.
@@ -16,16 +16,17 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 - **Map explorer** — city-wide restaurant map with filters and quick lead creation.
 - **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
 - **Settings** — personal profile, business details, default search city, scoring weights, export preferences, workspace backup and demo reset.
-- **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly.
+- **Private by default** — single-owner password login with signed, httpOnly session cookies, Helmet security headers and API rate limiting.
+- **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly, and failed syncs retry with exponential backoff.
 
 ## Stack
 
 | Layer | Technology |
 | --- | --- |
 | Frontend | React 18, TypeScript, Vite, Tailwind CSS, React Router 7, Recharts, Leaflet / React Leaflet, Lucide |
-| Backend | Node.js 20+, Express 4, TypeScript, Mongoose 9 |
+| Backend | Node.js 20+, Express 4, TypeScript, Mongoose 9, Helmet, express-rate-limit |
 | Database | MongoDB |
-| Tooling | npm workspaces, tsx, Docker, Docker Compose |
+| Tooling | npm workspaces, tsx, Vitest, Docker, Docker Compose, GitHub Actions |
 
 ## Project structure
 
@@ -44,11 +45,13 @@ restaurant-intelligence/
 │   ├── src/
 │   │   ├── config/         # Environment configuration
 │   │   ├── data/           # Seed data shared by the API
-│   │   ├── middleware/     # Logging, 404 and error handling
+│   │   ├── middleware/     # Auth, logging, 404 and error handling
 │   │   ├── models/         # Mongoose schemas
-│   │   ├── routes/         # REST endpoints
+│   │   ├── routes/         # REST endpoints (auth, workspace, leads, places, …)
 │   │   └── services/       # Scoring and settings services
-│   └── scripts/smoke.ts    # End-to-end API smoke test
+│   ├── scripts/smoke.ts    # End-to-end API smoke test
+│   └── test/               # Vitest unit tests
+├── .github/workflows/      # CI: typecheck, tests, build, smoke
 ├── scripts/                # install / dev / seed helpers
 ├── Dockerfile
 └── docker-compose.yml
@@ -59,11 +62,11 @@ restaurant-intelligence/
 ### Option A — Docker (recommended)
 
 ```bash
-cp .env.example .env          # optional: change ports
+cp .env.example .env          # optional: change ports and set a real password
 docker compose up --build
 ```
 
-Open **http://localhost:4000**. Express serves the built React app and the API from one container, backed by MongoDB.
+Open **http://localhost:4000** and sign in. The Compose defaults use the password **`restaurant`** — change `AUTH_PASSWORD` and `SESSION_SECRET` in `.env` before exposing the app anywhere. Express serves the built React app and the API from one container, backed by MongoDB.
 
 ### Option B — Local development
 
@@ -80,7 +83,7 @@ npm run dev
 - API: **http://localhost:4000**
 - Health: **http://localhost:4000/health**
 
-The server inserts the demo workspace automatically on first start (`SEED_ON_START=true`).
+Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `change-me`). The server inserts the demo workspace automatically on first start (`SEED_ON_START=true`).
 
 > This development machine has no AVX CPU support, so local MongoDB must be 4.4 or older (MongoDB 5+ crashes with `SIGILL`). The Docker Compose file pins `mongo:4.4` for that reason. On a modern host, switch the image to `mongo:7`.
 
@@ -97,12 +100,23 @@ The server inserts the demo workspace automatically on first start (`SEED_ON_STA
 | `SEED_ON_START` | `true` | Insert demo data when the workspace is empty |
 | `SERVE_CLIENT` | `true` in production | Serve `client/dist` from Express |
 | `CLIENT_DIST` | `../client/dist` | Path to the built client |
+| `TRUST_PROXY` | `true` | Trust one proxy hop for secure cookies and rate-limit IPs |
+| `AUTH_PASSWORD` | empty | Single-owner password. Auth is off when this and `AUTH_PASSWORD_HASH` are empty. |
+| `AUTH_PASSWORD_HASH` | empty | Pre-computed `scrypt$salt$hash` alternative to a plaintext password |
+| `AUTH_DISABLED` | `false` | Explicitly disable auth (required in production if no password is set) |
+| `SESSION_SECRET` | empty | Signing secret for session cookies (required in production with auth) |
+| `SESSION_TTL_HOURS` | `168` | Session lifetime in hours |
+| `SESSION_COOKIE_NAME` | `ri_session` | Session cookie name |
+| `GOOGLE_PLACES_API_KEY` | empty | Enables live Google Places discovery through the API proxy |
+| `PLACES_CACHE_TTL_MS` | `300000` | In-memory discovery cache lifetime |
 
 ### Client (`client/.env`)
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VITE_API_URL` | empty | Absolute API URL. Leave blank for the Vite proxy or same-origin production host. |
+
+> The Google Places key stays on the server. Discovery calls `POST /api/places/search`; the browser never receives the key.
 
 ## Commands
 
@@ -116,14 +130,19 @@ The server inserts the demo workspace automatically on first start (`SEED_ON_STA
 | `npm start` | Run the compiled API (`server/dist`) |
 | `npm run seed` | Force-restore the demo workspace |
 | `npm run smoke` | End-to-end API test against in-memory MongoDB |
+| `npm run smoke:auth` | Integration test for login, session cookies and route protection |
+| `npm test` | Run Vitest unit tests |
 
 ## API reference
 
-All routes are prefixed with `/api`.
+Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PASSWORD` (or `AUTH_PASSWORD_HASH`) is set, every `/api` route except `/api/auth/*` requires a valid session cookie.
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `GET` | `/health` | Service and database status |
+| `GET` | `/health` | Service and database status (public) |
+| `GET` | `/auth/session` | Current session state and whether auth is required |
+| `POST` | `/auth/login` | Exchange the workspace password for a session cookie |
+| `POST` | `/auth/logout` | Clear the session cookie |
 | `GET` | `/workspace` | Full workspace: restaurants, leads, settings |
 | `PUT` | `/workspace` | Replace the full workspace snapshot |
 | `POST` | `/workspace/reset` | Re-seed the demo workspace |
@@ -142,12 +161,22 @@ All routes are prefixed with `/api`.
 | `PATCH` | `/settings` | Update settings; scoring changes recalculate every lead |
 | `GET` | `/analytics/summary` | Pipeline, city and category aggregates |
 | `GET` | `/analytics/acquisition` | Monthly lead and conversion counts |
+| `GET` | `/places/status` | Whether live Google Places is configured |
+| `POST` | `/places/search` | Discovery search: live when a key exists, demo data otherwise |
 
 Example:
 
 ```bash
 curl http://localhost:4000/api/leads?status=Interested
 curl -X POST http://localhost:4000/api/workspace/reset
+```
+
+When auth is enabled, sign in first and reuse the cookie:
+
+```bash
+curl -c cookies.txt -X POST http://localhost:4000/api/auth/login \
+  -H 'Content-Type: application/json' -d '{"password":"change-me"}'
+curl -b cookies.txt http://localhost:4000/api/workspace
 ```
 
 ## Lead scoring
@@ -168,7 +197,7 @@ Scores ≥ 80 are **High Potential**, ≥ 60 **Medium Potential**, otherwise **L
 
 1. The client renders immediately from a LocalStorage snapshot, falling back to bundled demo data on first visit.
 2. On load it requests `GET /api/workspace`. When the API has data, MongoDB becomes the source of truth.
-3. Edits are debounced, saved to LocalStorage, and synced to the API as a coalesced full-workspace snapshot (`PUT /api/workspace`). If the API is unavailable, sync is disabled for that session and the demo continues offline.
+3. Edits are debounced, saved to LocalStorage, and synced to the API as a coalesced full-workspace snapshot (`PUT /api/workspace`). If a sync fails, it retries with exponential backoff; an expired session stops syncing and asks you to sign in again.
 
 This keeps the prototype responsive without hiding the real server/database layer.
 
@@ -176,11 +205,18 @@ This keeps the prototype responsive without hiding the real server/database laye
 
 ```bash
 npm run typecheck
+npm test
 npm run build
 npm run smoke
 ```
 
-`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds it, boots the Express app, and exercises 17 checks covering health, workspace loading, filtering, lead creation/scoring/idempotency, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, reset and 404 handling.
+`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens and security configuration.
+
+`npm run smoke:auth` boots the API with a password configured and verifies that protected routes reject anonymous requests, login issues a session cookie, and logout clears it.
+
+`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds it, boots the Express app, and exercises 20 checks covering health, session state, workspace loading, filtering, lead creation/scoring/idempotency, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, reset, 404 handling and both demo and live-ready discovery endpoints.
+
+GitHub Actions runs typecheck, unit tests, build and smoke on every push and pull request (`.github/workflows/ci.yml`).
 
 On a host without AVX, run:
 
@@ -193,10 +229,13 @@ MongoDB 4.4 binaries need OpenSSL 1.1 (`libssl1.1`), which newer distributions n
 ## Production notes
 
 - The Docker image builds both workspaces, prunes dev dependencies, runs as the non-root `node` user and serves the SPA from Express.
+- **Set `AUTH_PASSWORD` and a long random `SESSION_SECRET` before deploying.** Production refuses to start without auth unless `AUTH_DISABLED=true` is set explicitly.
 - Use a real MongoDB deployment (Atlas or a managed cluster) and set `MONGODB_URI`, `CLIENT_ORIGIN` and `SERVE_CLIENT` accordingly.
-- For horizontal scaling, replace the full-snapshot `PUT /api/workspace` sync with per-entity mutations (the REST routes already support them) or add optimistic concurrency.
+- Put the API behind HTTPS so the session cookie is sent with `Secure`.
+- For heavier multi-device editing, replace the full-snapshot `PUT /api/workspace` sync with per-entity mutations (the REST routes already support them) or add optimistic concurrency.
+- Set `GOOGLE_PLACES_API_KEY` to enable live discovery. Results are cached in memory for five minutes to limit quota use.
 - The scoring engine is intentionally rule-based. `server/src/services/leadScoring.ts` exposes an engine interface so an AI or ML scorer can be swapped in without touching the API surface.
-- Authentication, multi-tenancy, rate limiting and audit retention are out of scope for this prototype.
+- Multi-tenancy and bite-sized audit retention are out of scope; this is a private single-owner workspace.
 
 ## License
 

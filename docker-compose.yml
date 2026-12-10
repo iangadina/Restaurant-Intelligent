@@ -27,6 +27,11 @@ services:
       CLIENT_ORIGIN: "http://localhost:${API_PORT:-4000}"
       SEED_ON_START: "true"
       SERVE_CLIENT: "true"
+      TRUST_PROXY: "true"
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-restaurant}
+      SESSION_SECRET: ${SESSION_SECRET:-local-dev-secret-change-me-please}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
     depends_on:
       mongo:
         condition: service_healthy

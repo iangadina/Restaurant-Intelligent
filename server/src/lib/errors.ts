@@ -17,3 +17,15 @@ export function badRequest(message: string, details?: unknown): AppError {
 export function notFound(message = 'Resource not found'): AppError {
   return new AppError(404, message);
 }
+
+export function unauthorized(message = 'Authentication required'): AppError {
+  return new AppError(401, message);
+}
+
+export function conflict(message = 'This record was changed elsewhere', details?: unknown): AppError {
+  return new AppError(409, message, details);
+}
+
+export function badGateway(message = 'Upstream service failed'): AppError {
+  return new AppError(502, message);
+}

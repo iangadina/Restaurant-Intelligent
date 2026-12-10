@@ -1,9 +1,11 @@
 import { createApp } from './app';
-import { config } from './config/env';
+import { config, assertSecurityConfig } from './config/env';
 import { connectDatabase, disconnectDatabase } from './lib/db';
 import { ensureSeeded } from './data/seed';
 
 async function main(): Promise<void> {
+  assertSecurityConfig();
+
   await connectDatabase();
 
   if (config.seedOnStart) {

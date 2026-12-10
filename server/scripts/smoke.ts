@@ -43,6 +43,27 @@ async function main(): Promise<void> {
   assert.equal(health.body.database, 'connected');
   ok('GET /health reports a connected database');
 
+  const session = await json<{ authenticated: boolean; authRequired: boolean }>('/api/auth/session');
+  assert.equal(session.status, 200);
+  assert.equal(session.body.authenticated, true);
+  assert.equal(session.body.authRequired, false);
+  ok('GET /api/auth/session reports authentication state');
+
+  const placesStatus = await json<{ live: boolean; provider: string }>('/api/places/status');
+  assert.equal(placesStatus.status, 200);
+  assert.equal(placesStatus.body.provider, 'mock');
+  assert.equal(placesStatus.body.live, false);
+  ok('GET /api/places/status reports demo discovery without a key');
+
+  const places = await json<{ restaurants: unknown[]; meta: { isDemo: boolean } }>(
+    '/api/places/search',
+    { method: 'POST', body: JSON.stringify({ city: 'Nairobi', minRating: 4 }) },
+  );
+  assert.equal(places.status, 200);
+  assert.ok(places.body.restaurants.length > 0);
+  assert.equal(places.body.meta.isDemo, true);
+  ok('POST /api/places/search serves demo venues when live discovery is absent');
+
   const workspace = await json<{
     restaurants: unknown[];
     leads: Array<{ id: string; name: string; score: number; status: string }>;

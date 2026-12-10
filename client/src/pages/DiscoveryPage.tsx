@@ -34,7 +34,7 @@ import { RestaurantDetailModal } from '@/components/restaurants/RestaurantDetail
 import { RestaurantMap } from '@/components/restaurants/RestaurantMap';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
-import { restaurantDiscoveryService, discoveryProviderLabel, isLiveDiscoveryEnabled } from '@/services/restaurantDiscoveryService';
+import { restaurantDiscoveryService, fetchDiscoveryStatus } from '@/services/restaurantDiscoveryService';
 import { exportRestaurantsCsv } from '@/services/csvService';
 import { CITY_COORDS, KENYA_CENTER, STATUS_META } from '@/lib/constants';
 import { cn, formatNumber, formatRelative } from '@/lib/utils';
@@ -71,6 +71,7 @@ export function DiscoveryPage() {
   const [result, setResult] = useState<DiscoveryResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [liveAvailable, setLiveAvailable] = useState<boolean | null>(null);
   const [view, setView] = useState<ViewMode>('grid');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [sort, setSort] = useState<'rating' | 'reviews' | 'newest' | 'name'>('rating');
@@ -113,6 +114,17 @@ export function DiscoveryPage() {
   useEffect(() => {
     void runDiscovery(initialFilters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Ask the API whether live Google Places credentials are configured.
+  useEffect(() => {
+    let cancelled = false;
+    fetchDiscoveryStatus().then((status) => {
+      if (!cancelled) setLiveAvailable(status?.live ?? false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Re-run when structured filters change (not the free-text query).
@@ -164,6 +176,7 @@ export function DiscoveryPage() {
 
   const selected = displayed.find((restaurant) => restaurant.id === selectedId) ?? null;
   const mapCenter = filters.city === 'All' ? KENYA_CENTER : CITY_COORDS[filters.city];
+  const isLive = result ? !result.meta.isDemo : Boolean(liveAvailable);
   const activeFilterCount = [
     filters.city !== 'All',
     filters.category !== 'All',
@@ -243,17 +256,19 @@ export function DiscoveryPage() {
           </span>
           <div>
             <p className="text-xs font-semibold text-ink-900">
-              {isLiveDiscoveryEnabled ? 'Live discovery enabled' : 'Simulated discovery · DEMO DATA'}
+              {isLive ? 'Live discovery enabled' : 'Simulated discovery · DEMO DATA'}
             </p>
             <p className="mt-0.5 text-[11px] text-ink-500">
-              {isLiveDiscoveryEnabled
-                ? 'Results are proxied through your API server. API keys are never exposed in the browser.'
-                : 'Fictional venues generated for this prototype. No Google Places request is made; the live provider is ready for server-side credentials.'}
+              {result?.meta.note
+                ? result.meta.note
+                : isLive
+                  ? 'Results are proxied through your API server. API keys are never exposed in the browser.'
+                  : 'Fictional venues generated for this prototype. Set GOOGLE_PLACES_API_KEY on the API server for live results.'}
             </p>
           </div>
         </div>
-        <Badge tone={isLiveDiscoveryEnabled ? 'success' : 'brand'} className="shrink-0">
-          {discoveryProviderLabel}
+        <Badge tone={isLive ? 'success' : 'brand'} className="shrink-0">
+          {isLive ? 'Google Places' : 'Demo data'}
         </Badge>
       </div>
 

@@ -63,9 +63,9 @@ export function AppLayout() {
         </main>
         <footer className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-col items-center justify-between gap-2 px-4 pb-6 text-[10px] text-ink-400 sm:flex-row sm:px-6 lg:px-8">
           <p>
-            Restaurant Intelligence · Kenya demo workspace · <span className="font-semibold text-ink-500">DEMO DATA</span>
+            Restaurant Intelligence · Kenya workspace · <span className="font-semibold text-ink-500">PRIVATE</span>
           </p>
-          <p>Changes sync to the demo API and are cached in your browser. No live Google Places calls are made.</p>
+          <p>Changes sync to your API and are cached in the browser. Live discovery activates when Google Places is configured.</p>
         </footer>
       </div>
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
