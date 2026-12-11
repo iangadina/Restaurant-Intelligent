@@ -35,6 +35,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { LeadFormModal } from '@/components/leads/LeadFormModal';
 import { StatusMenu } from '@/components/leads/StatusMenu';
 import { ActivityIcon } from '@/components/leads/ActivityIcon';
+import { ResearchPanel } from '@/components/research/ResearchPanel';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
 import { scoreLead } from '@/services/leadScoringService';
@@ -240,6 +241,8 @@ export function LeadDetailPage() {
               </div>
             </CardBody>
           </Card>
+
+          <ResearchPanel lead={lead} />
 
           <Card>
             <CardHeader

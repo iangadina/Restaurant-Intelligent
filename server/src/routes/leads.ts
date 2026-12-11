@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { ActivityType, Lead, LeadActivity, LeadNote, LeadStatus, ScoringWeights } from '../types';
+import type { ActivityType, Lead, LeadActivity, LeadNote, LeadStatus, ResearchSource, ScoringWeights, VenueResearch } from '../types';
 import { LeadModel } from '../models/Lead';
 import { RestaurantModel } from '../models/Restaurant';
 import {
@@ -119,6 +119,69 @@ function sanitizeActivities(value: unknown): LeadActivity[] {
       },
     ];
   });
+}
+
+function stringArray(value: unknown, maxItems: number, maxLength: number): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, maxItems).flatMap((item) =>
+    typeof item === 'string' && item.trim()
+      ? [item.trim().slice(0, maxLength)]
+      : [],
+  );
+}
+
+function webUrl(value: unknown): string | undefined {
+  const raw = optionalString(value, { max: 400 });
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? url.toString().slice(0, 400)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sanitizeResearch(value: unknown): VenueResearch | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+
+  const sources: ResearchSource[] = Array.isArray(raw.sources)
+    ? raw.sources.slice(0, 10).flatMap((item) => {
+        if (!item || typeof item !== 'object') return [];
+        const source = item as Record<string, unknown>;
+        const url = webUrl(source.url);
+        if (!url) return [];
+        const kind = source.kind === 'google-places' ? 'google-places' : 'website';
+        return [{
+          title: optionalString(source.title, { max: 200 }) ?? new URL(url).hostname,
+          url,
+          kind: kind as ResearchSource['kind'],
+          fetchedAt: optionalString(source.fetchedAt, { max: 60 }) ?? new Date().toISOString(),
+        }];
+      })
+    : [];
+
+  const summary = optionalString(raw.summary, { max: 1200 }) ?? '';
+  if (!summary && sources.length === 0) return undefined;
+
+  return {
+    summary,
+    highlights: stringArray(raw.highlights, 12, 200),
+    menuHighlights: stringArray(raw.menuHighlights, 12, 200),
+    reviewHighlights: stringArray(raw.reviewHighlights, 5, 300),
+    hours: stringArray(raw.hours, 7, 100),
+    priceRange: optionalString(raw.priceRange, { max: 40 }),
+    phone: optionalString(raw.phone, { max: 60 }),
+    website: webUrl(raw.website),
+    bookingUrl: webUrl(raw.bookingUrl),
+    socialLinks: stringArray(raw.socialLinks, 8, 400).filter((url) => Boolean(webUrl(url))),
+    sources,
+    fetchedAt: optionalString(raw.fetchedAt, { max: 60 }) ?? new Date().toISOString(),
+    placeId: optionalString(raw.placeId, { max: 200 }),
+    warnings: stringArray(raw.warnings, 8, 300),
+  };
 }
 
 leadsRouter.get(
@@ -325,6 +388,12 @@ leadsRouter.put(
     };
     draft.score = computeScore(draft, settings.scoring);
 
+    // Preserve research unless the payload explicitly includes it, so older
+    // clients cannot erase facts saved by a newer one.
+    if (incoming.research !== undefined) {
+      draft.research = sanitizeResearch(incoming.research);
+    }
+
     const existed = Boolean(doc);
     if (doc) {
       doc.set(draft);
@@ -352,6 +421,9 @@ leadsRouter.patch(
     const body = (req.body ?? {}) as LeadLike;
     const patch: LeadLike = { ...before };
     applyLeadFields(patch, body);
+    if (body.research !== undefined) {
+      patch.research = sanitizeResearch(body.research);
+    }
 
     const newActivities: unknown[] = [];
     if (body.activityMessage) {

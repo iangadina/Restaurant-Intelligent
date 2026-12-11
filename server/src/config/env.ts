@@ -110,6 +110,13 @@ export const config = {
   googlePlacesApiKey: (process.env.GOOGLE_PLACES_API_KEY ?? '').trim(),
   placesCacheTtlMs: numberFromEnv(process.env.PLACES_CACHE_TTL_MS, 5 * 60 * 1000),
 
+  // Public-web research for leads. Website fetches are server-side only.
+  research: {
+    cacheTtlMs: numberFromEnv(process.env.RESEARCH_CACHE_TTL_MS, 24 * 60 * 60 * 1000),
+    timeoutMs: numberFromEnv(process.env.RESEARCH_TIMEOUT_MS, 8000),
+    respectRobots: boolFromEnv(process.env.RESEARCH_RESPECT_ROBOTS, true),
+  },
+
   // AI copilot. These values are the server-side fallback; the owner can
   // override provider, model, base URL and API key from Settings (stored in
   // MongoDB, encrypted at rest).

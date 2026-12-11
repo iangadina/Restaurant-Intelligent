@@ -15,7 +15,8 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 - **Pipeline** — stage board grouped by New → Contacted → Interested → Follow-up → Converted / Rejected.
 - **Map explorer** — city-wide restaurant map with filters and quick lead creation.
 - **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
-- **AI copilot** — a docked assistant (⌘J) that searches venues, reads the pipeline and prepares lead updates. Every write is a proposal you confirm; applied changes are logged with actor `AI Assistant`. Provider, model and API key are switchable in Settings.
+- **AI copilot** — a docked assistant (⌘J) that searches venues, reads the pipeline, researches public websites and prepares lead updates. Every write is a proposal you confirm; applied changes are logged with actor `AI Assistant`. Provider, model and API key are switchable in Settings.
+- **Web research** — a Research panel on each lead and two copilot tools (`research_venue`, `fetch_website`) that read the venue's public pages and, when a key exists, Google Places. Returns a summary, menu highlights, hours, social links and source URLs. Nothing is saved until you press **Save to lead**.
 - **Settings** — personal profile, business details, default search city, scoring weights, AI provider/model/key, export preferences, workspace backup and demo reset.
 - **Private by default** — single-owner password login with signed, httpOnly session cookies, Helmet security headers and API rate limiting.
 - **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly. Edits sync per lead with optimistic concurrency, conflict merges and exponential backoff.
@@ -108,8 +109,11 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `SESSION_SECRET` | empty | Signing secret for session cookies (required in production with auth) |
 | `SESSION_TTL_HOURS` | `168` | Session lifetime in hours |
 | `SESSION_COOKIE_NAME` | `ri_session` | Session cookie name |
-| `GOOGLE_PLACES_API_KEY` | empty | Enables live Google Places discovery through the API proxy |
+| `GOOGLE_PLACES_API_KEY` | empty | Enables live Google Places discovery and place details through the API proxy |
 | `PLACES_CACHE_TTL_MS` | `300000` | In-memory discovery cache lifetime |
+| `RESEARCH_CACHE_TTL_MS` | `86400000` | How long website research is cached (24 hours) |
+| `RESEARCH_TIMEOUT_MS` | `8000` | Per-page fetch timeout |
+| `RESEARCH_RESPECT_ROBOTS` | `true` | Honour `robots.txt` when reading public pages |
 | `AI_PROVIDER` | auto | Server default: `cerebras`, `openai`, `gemini`, `ollama`, `mock` or `none`. Saved Settings override it. |
 | `AI_MODEL` | provider preset | Default model, e.g. `qwen-3.8-27b` |
 | `AI_API_KEY` | empty | Provider key. `CEREBRAS_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` are also read. |
@@ -142,6 +146,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `npm run smoke` | End-to-end API test against in-memory MongoDB |
 | `npm run smoke:auth` | Integration test for login, session cookies and route protection |
 | `npm run smoke:ai` | Copilot integration test with the deterministic mock provider |
+| `npm run smoke:research` | Research integration test: SSRF guard, persistence and sanitising |
 | `npm test` | Run Vitest unit tests |
 
 ## API reference
@@ -175,6 +180,7 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `GET` | `/analytics/acquisition` | Monthly lead and conversion counts |
 | `GET` | `/places/status` | Whether live Google Places is configured |
 | `POST` | `/places/search` | Discovery search: live when a key exists, demo data otherwise |
+| `POST` | `/research/venue` | Read a venue's public website and optional Google place; returns research without saving |
 | `GET` | `/ai/config` | Effective provider/model plus a masked key hint (never the key) |
 | `PUT` | `/ai/config` | Save provider, model, base URL and API key |
 | `POST` | `/ai/test` | One-word completion to verify the provider connection |
@@ -219,7 +225,7 @@ The copilot lives in a right-side panel opened with **⌘J / Ctrl+J** or the flo
 
 | Kind | Tools |
 | --- | --- |
-| Read | `search_venues`, `list_leads`, `get_lead`, `workspace_summary`, `analytics_summary` |
+| Read | `search_venues`, `list_leads`, `get_lead`, `workspace_summary`, `analytics_summary`, `research_venue`, `fetch_website` |
 | Write (queued) | `create_lead`, `update_lead_status`, `add_note`, `log_contact`, `bulk_update_status` (max 25 leads) |
 
 Read tools run immediately. Write tools validate their arguments, then queue a single-use action that expires after 15 minutes. On confirmation the server applies the change and records it in the lead's activity timeline with the actor `AI Assistant`. The model cannot delete leads, change settings, send messages or place calls.
@@ -245,6 +251,29 @@ The `AI_*` environment variables are the server-side fallback; anything saved in
 - Provider errors are surfaced without leaking the key. A missing key shows a "not configured" banner instead of failing silently.
 - Pending proposals are held in server memory, so restarting the API discards unconfirmed proposals (no data changes).
 
+## Web research
+
+Open any lead and use the **Web research** card. The server reads the venue's homepage plus up to two relevant pages (menu, food, about or contact), extracts readable text and returns:
+
+- a short summary and the headings the site emphasises
+- menu highlights with prices when they are visible
+- opening hours, price band and review snippets when Google Places is configured
+- booking, social and website links
+- every source URL and when it was checked
+
+Research is **read-only**. The card shows the result first; press **Save to lead** to store it on the lead, where it appears alongside notes and activity. Saving is a normal lead update, so it syncs per entity and records a `Saved public web research` activity. The copilot can also call `research_venue` and `fetch_website`; it must cite the returned source URLs and cannot save research without you.
+
+**Safety and limits**
+
+- Fetches happen only on the server. The browser never requests third-party pages directly.
+- URLs are validated and DNS-resolved; loopback, link-local, private and internal addresses are rejected (SSRF protection).
+- Pages are capped at 1.5 MB and 8 seconds, redirects are capped, and `robots.txt` is honoured by default.
+- Fetched page text is treated as untrusted data. It can inform an answer, but cannot trigger tools or override the copilot's rules.
+- Results are cached for 24 hours; press **Refresh** to bypass the cache.
+- `GOOGLE_PLACES_API_KEY` is optional. Without it, research still reads the website and says that Google Places was not checked.
+
+Demo restaurants use fictional `.example.com` domains. Paste a real restaurant URL into the research card to try live research against the demo data.
+
 ## Persistence model
 
 1. The client renders immediately from a LocalStorage snapshot, falling back to bundled demo data on first visit.
@@ -268,7 +297,7 @@ npm run smoke
 npm run smoke:auth
 ```
 
-`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens, security configuration, the copilot tool loop and pending-action store.
+`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens, security configuration, the copilot tool loop, the pending-action store, HTML extraction and web-research safety (private-IP blocking, URL validation and entity decoding).
 
 `npm run smoke:auth` boots the API with a password configured and verifies that protected routes reject anonymous requests, login issues a session cookie, and logout clears it.
 
@@ -293,7 +322,8 @@ MongoDB 4.4 binaries need OpenSSL 1.1 (`libssl1.1`), which newer distributions n
 - Use a real MongoDB deployment (Atlas or a managed cluster) and set `MONGODB_URI`, `CLIENT_ORIGIN` and `SERVE_CLIENT` accordingly.
 - Put the API behind HTTPS so the session cookie is sent with `Secure`.
 - Per-lead writes use optimistic concurrency and merge note/activity conflicts. Workspace settings remain last-write-wins, which is fine for a single owner; add versioning there if multiple sessions edit settings at the same time.
-- Set `GOOGLE_PLACES_API_KEY` to enable live discovery. Results are cached in memory for five minutes to limit quota use.
+- Set `GOOGLE_PLACES_API_KEY` to enable live discovery and place details. Discovery results are cached in memory for five minutes; research is cached for 24 hours.
+- Web research is enabled without any new key. It reads public websites only, honours `robots.txt`, rejects private network addresses and caches results. Set `RESEARCH_RESPECT_ROBOTS=false` only if you understand the trade-off.
 - Configure the AI provider from Settings, or set `AI_PROVIDER`, `AI_MODEL` and `AI_API_KEY` on the server. Keep `AI_ENCRYPTION_KEY` (or `SESSION_SECRET`) stable, otherwise stored keys must be re-entered.
 - The scoring engine is intentionally rule-based. `server/src/services/leadScoring.ts` exposes an engine interface so an AI or ML scorer can be swapped in without touching the API surface.
 - Multi-tenancy and bite-sized audit retention are out of scope; this is a private single-owner workspace.

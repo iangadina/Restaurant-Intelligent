@@ -20,6 +20,7 @@ const restaurantSchema = new Schema(
     source: { type: String, enum: ['demo', 'google'], required: true, default: 'demo' },
     isDemo: { type: Boolean, default: true },
     description: { type: String },
+    placeId: { type: String, index: true },
   },
   { timestamps: true, versionKey: false },
 );

@@ -60,3 +60,9 @@ jobs:
         env:
           MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
           MONGOMS_DISABLE_POSTINSTALL: '1'
+
+      - name: Research smoke test
+        run: npm run smoke:research
+        env:
+          MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
+          MONGOMS_DISABLE_POSTINSTALL: '1'

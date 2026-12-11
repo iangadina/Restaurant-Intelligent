@@ -129,6 +129,7 @@ function toRestaurant(place: GooglePlace, fallbackCity: City): Restaurant | null
     source: 'google',
     isDemo: false,
     description: place.editorialSummary?.text ?? place.primaryTypeDisplayName?.text,
+    placeId: place.id,
   };
 }
 

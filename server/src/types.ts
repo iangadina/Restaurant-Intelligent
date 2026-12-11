@@ -63,6 +63,33 @@ export interface Restaurant {
   source: 'demo' | 'google';
   isDemo: boolean;
   description?: string;
+  /** Google Places place id for live venues. */
+  placeId?: string;
+}
+
+export interface ResearchSource {
+  title: string;
+  url: string;
+  kind: 'website' | 'google-places';
+  fetchedAt: string;
+}
+
+/** Public-web facts saved to a lead after the owner reviews them. */
+export interface VenueResearch {
+  summary: string;
+  highlights: string[];
+  menuHighlights: string[];
+  reviewHighlights: string[];
+  hours: string[];
+  priceRange?: string;
+  phone?: string;
+  website?: string;
+  bookingUrl?: string;
+  socialLinks: string[];
+  sources: ResearchSource[];
+  fetchedAt: string;
+  placeId?: string;
+  warnings: string[];
 }
 
 export type ActivityType = 'created' | 'status' | 'note' | 'contacted' | 'export' | 'updated';
@@ -104,6 +131,8 @@ export interface Lead {
   notes: LeadNote[];
   activities: LeadActivity[];
   source: LeadSource;
+  /** Reviewed public-web facts; optional legacy records may not have it. */
+  research?: VenueResearch;
   /** Server-side version stamp used for optimistic concurrency. */
   updatedAt?: string;
 }

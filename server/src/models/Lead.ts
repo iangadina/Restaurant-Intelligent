@@ -64,6 +64,36 @@ export const RESTAURANT_CATEGORIES = [
 
 export const CITIES = ['Nairobi', 'Mombasa', 'Kisumu', 'Nakuru', 'Eldoret'] as const;
 
+const sourceSchema = new Schema(
+  {
+    title: { type: String, required: true },
+    url: { type: String, required: true },
+    kind: { type: String, enum: ['website', 'google-places'], required: true },
+    fetchedAt: { type: String, required: true },
+  },
+  { _id: false, versionKey: false },
+);
+
+const researchSchema = new Schema(
+  {
+    summary: { type: String, required: true },
+    highlights: { type: [String], default: [] },
+    menuHighlights: { type: [String], default: [] },
+    reviewHighlights: { type: [String], default: [] },
+    hours: { type: [String], default: [] },
+    priceRange: { type: String },
+    phone: { type: String },
+    website: { type: String },
+    bookingUrl: { type: String },
+    socialLinks: { type: [String], default: [] },
+    sources: { type: [sourceSchema], default: [] },
+    fetchedAt: { type: String, required: true },
+    placeId: { type: String },
+    warnings: { type: [String], default: [] },
+  },
+  { _id: false, versionKey: false },
+);
+
 const leadSchema = new Schema(
   {
     id: { type: String, required: true, unique: true, index: true },
@@ -87,6 +117,7 @@ const leadSchema = new Schema(
     notes: { type: [noteSchema], default: [] },
     activities: { type: [activitySchema], default: [] },
     source: { type: String, enum: LEAD_SOURCES, required: true },
+    research: { type: researchSchema },
   },
   { timestamps: true, versionKey: false },
 );

@@ -16,6 +16,7 @@ import { placesRouter } from './routes/places';
 import { settingsRouter } from './routes/settings';
 import { analyticsRouter } from './routes/analytics';
 import { aiRouter } from './routes/ai';
+import { researchRouter } from './routes/research';
 
 export function createApp() {
   const app = express();
@@ -78,6 +79,7 @@ export function createApp() {
         settings: '/api/settings',
         analytics: '/api/analytics/summary',
         ai: '/api/ai/config',
+        research: '/api/research/venue',
       },
     });
   });
@@ -88,6 +90,16 @@ export function createApp() {
   app.use('/api/places', placesRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/analytics', analyticsRouter);
+
+  // Web research fetches third-party pages, so it gets a tighter budget.
+  const researchLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many research requests. Wait a minute and try again.' },
+  });
+  app.use('/api/research', researchLimiter, researchRouter);
 
   // The copilot is the most expensive endpoint, so it gets its own limit.
   const aiLimiter = rateLimit({
