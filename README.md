@@ -15,7 +15,8 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 - **Pipeline** — stage board grouped by New → Contacted → Interested → Follow-up → Converted / Rejected.
 - **Map explorer** — city-wide restaurant map with filters and quick lead creation.
 - **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
-- **Settings** — personal profile, business details, default search city, scoring weights, export preferences, workspace backup and demo reset.
+- **AI copilot** — a docked assistant (⌘J) that searches venues, reads the pipeline and prepares lead updates. Every write is a proposal you confirm; applied changes are logged with actor `AI Assistant`. Provider, model and API key are switchable in Settings.
+- **Settings** — personal profile, business details, default search city, scoring weights, AI provider/model/key, export preferences, workspace backup and demo reset.
 - **Private by default** — single-owner password login with signed, httpOnly session cookies, Helmet security headers and API rate limiting.
 - **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly. Edits sync per lead with optimistic concurrency, conflict merges and exponential backoff.
 
@@ -109,6 +110,15 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `SESSION_COOKIE_NAME` | `ri_session` | Session cookie name |
 | `GOOGLE_PLACES_API_KEY` | empty | Enables live Google Places discovery through the API proxy |
 | `PLACES_CACHE_TTL_MS` | `300000` | In-memory discovery cache lifetime |
+| `AI_PROVIDER` | auto | Server default: `cerebras`, `openai`, `gemini`, `ollama`, `mock` or `none`. Saved Settings override it. |
+| `AI_MODEL` | provider preset | Default model, e.g. `qwen-3.8-27b` |
+| `AI_API_KEY` | empty | Provider key. `CEREBRAS_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` are also read. |
+| `AI_BASE_URL` | provider preset | Override for self-hosted or proxy endpoints |
+| `AI_ENCRYPTION_KEY` | `SESSION_SECRET` | Encrypts API keys saved from the UI. Changing it invalidates stored keys. |
+| `AI_MAX_OUTPUT_TOKENS` | `800` | Completion cap per model turn |
+| `AI_MAX_ITERATIONS` | `4` | Maximum tool steps per chat request |
+| `AI_CONTEXT_MESSAGES` | `12` | Conversation turns sent to the provider |
+| `AI_TEMPERATURE` | `0.3` | Sampling temperature |
 
 ### Client (`client/.env`)
 
@@ -131,6 +141,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `npm run seed` | Force-restore the demo workspace |
 | `npm run smoke` | End-to-end API test against in-memory MongoDB |
 | `npm run smoke:auth` | Integration test for login, session cookies and route protection |
+| `npm run smoke:ai` | Copilot integration test with the deterministic mock provider |
 | `npm test` | Run Vitest unit tests |
 
 ## API reference
@@ -164,6 +175,12 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `GET` | `/analytics/acquisition` | Monthly lead and conversion counts |
 | `GET` | `/places/status` | Whether live Google Places is configured |
 | `POST` | `/places/search` | Discovery search: live when a key exists, demo data otherwise |
+| `GET` | `/ai/config` | Effective provider/model plus a masked key hint (never the key) |
+| `PUT` | `/ai/config` | Save provider, model, base URL and API key |
+| `POST` | `/ai/test` | One-word completion to verify the provider connection |
+| `POST` | `/ai/chat` | SSE copilot stream (text, tool calls, pending actions) |
+| `POST` | `/ai/actions/:id/confirm` | Apply a queued copilot action |
+| `POST` | `/ai/actions/:id/cancel` | Discard a queued copilot action |
 
 Example:
 
@@ -194,6 +211,40 @@ The scoring engine is deterministic and explainable. Each factor contributes poi
 
 Scores ≥ 80 are **High Potential**, ≥ 60 **Medium Potential**, otherwise **Low Potential**. Updating weights in Settings recalculates all existing leads.
 
+## AI copilot
+
+The copilot lives in a right-side panel opened with **⌘J / Ctrl+J** or the floating **Copilot** button. It is built for this single-owner workspace: the assistant can read the workspace freely, but every write is a proposal that you confirm in the panel.
+
+**Tools**
+
+| Kind | Tools |
+| --- | --- |
+| Read | `search_venues`, `list_leads`, `get_lead`, `workspace_summary`, `analytics_summary` |
+| Write (queued) | `create_lead`, `update_lead_status`, `add_note`, `log_contact`, `bulk_update_status` (max 25 leads) |
+
+Read tools run immediately. Write tools validate their arguments, then queue a single-use action that expires after 15 minutes. On confirmation the server applies the change and records it in the lead's activity timeline with the actor `AI Assistant`. The model cannot delete leads, change settings, send messages or place calls.
+
+**Providers**
+
+Any OpenAI-compatible chat-completions endpoint works. Presets are Cerebras (`https://api.cerebras.ai/v1`), OpenAI, Google Gemini and Ollama. The default is Cerebras `qwen-3.8-27b`, with `gpt-oss-120b` available for stronger reasoning.
+
+Configure everything from **Settings → AI copilot**:
+
+1. Pick a provider.
+2. Pick or type a model (suggestions are provided per provider).
+3. Optionally override the base URL.
+4. Paste the API key and save.
+5. Press **Test connection** to send a one-word completion.
+
+The `AI_*` environment variables are the server-side fallback; anything saved in Settings overrides them immediately, with no restart. Keys are encrypted at rest with AES-256-GCM and are never returned to the browser — `GET /api/ai/config` exposes only `hasApiKey` and a masked hint.
+
+**Safety and limits**
+
+- The chat route is rate-limited to 30 requests per minute; the tool loop is capped by `AI_MAX_ITERATIONS` (default 4).
+- Responses stream over SSE. The client renders tool cards and confirmation cards as they arrive.
+- Provider errors are surfaced without leaking the key. A missing key shows a "not configured" banner instead of failing silently.
+- Pending proposals are held in server memory, so restarting the API discards unconfirmed proposals (no data changes).
+
 ## Persistence model
 
 1. The client renders immediately from a LocalStorage snapshot, falling back to bundled demo data on first visit.
@@ -217,9 +268,11 @@ npm run smoke
 npm run smoke:auth
 ```
 
-`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens and security configuration.
+`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens, security configuration, the copilot tool loop and pending-action store.
 
 `npm run smoke:auth` boots the API with a password configured and verifies that protected routes reject anonymous requests, login issues a session cookie, and logout clears it.
+
+`npm run smoke:ai` boots the API with the deterministic mock provider and verifies config saving, SSE streaming, tool calls, action confirmation/cancellation and guard rails.
 
 `npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds it, boots the Express app, and exercises 26 checks covering health, session state, workspace loading, filtering, lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, reset, 404 handling and both demo and live-ready discovery endpoints.
 
@@ -241,6 +294,7 @@ MongoDB 4.4 binaries need OpenSSL 1.1 (`libssl1.1`), which newer distributions n
 - Put the API behind HTTPS so the session cookie is sent with `Secure`.
 - Per-lead writes use optimistic concurrency and merge note/activity conflicts. Workspace settings remain last-write-wins, which is fine for a single owner; add versioning there if multiple sessions edit settings at the same time.
 - Set `GOOGLE_PLACES_API_KEY` to enable live discovery. Results are cached in memory for five minutes to limit quota use.
+- Configure the AI provider from Settings, or set `AI_PROVIDER`, `AI_MODEL` and `AI_API_KEY` on the server. Keep `AI_ENCRYPTION_KEY` (or `SESSION_SECRET`) stable, otherwise stored keys must be re-entered.
 - The scoring engine is intentionally rule-based. `server/src/services/leadScoring.ts` exposes an engine interface so an AI or ML scorer can be swapped in without touching the API surface.
 - Multi-tenancy and bite-sized audit retention are out of scope; this is a private single-owner workspace.
 

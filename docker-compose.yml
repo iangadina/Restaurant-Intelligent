@@ -32,6 +32,11 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-local-dev-secret-change-me-please}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+      AI_PROVIDER: ${AI_PROVIDER:-cerebras}
+      AI_MODEL: ${AI_MODEL:-qwen-3.8-27b}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_ENCRYPTION_KEY: ${AI_ENCRYPTION_KEY:-}
     depends_on:
       mongo:
         condition: service_healthy

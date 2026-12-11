@@ -25,6 +25,7 @@ import {
   requestWorkspaceSync,
   resetRemoteWorkspace,
   setWorkspaceSyncHandlers,
+  adoptServerLeads,
 } from '@/services/workspaceSync';
 import { useToast } from '@/context/ToastContext';
 import { scoreLead } from '@/services/leadScoringService';
@@ -59,6 +60,7 @@ interface AppDataContextValue {
   addRestaurantToLeads: (restaurant: Restaurant) => AddLeadResult;
   updateSettings: (patch: Partial<AppSettings>) => void;
   resetWorkspace: () => void;
+  applyServerLeads: (leads: Lead[]) => void;
   getLeadById: (id: string) => Lead | undefined;
   getLeadForRestaurant: (restaurantId: string) => Lead | undefined;
 }
@@ -389,6 +391,19 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [data.leads],
   );
 
+  /** Merges records the server just changed (e.g. a confirmed copilot action). */
+  const applyServerLeads = useCallback((leads: Lead[]) => {
+    if (leads.length === 0) return;
+    adoptServerLeads(leads);
+    setData((current) => {
+      const byId = new Map(leads.map((lead) => [lead.id, lead]));
+      const existing = new Set(current.leads.map((lead) => lead.id));
+      const merged = current.leads.map((lead) => byId.get(lead.id) ?? lead);
+      const additions = leads.filter((lead) => !existing.has(lead.id));
+      return { ...current, leads: [...additions, ...merged] };
+    });
+  }, []);
+
   const getLeadForRestaurant = useCallback(
     (restaurantId: string) =>
       data.leads.find((lead) => lead.restaurantId === restaurantId) ??
@@ -418,6 +433,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       addRestaurantToLeads,
       updateSettings,
       resetWorkspace,
+      applyServerLeads,
       getLeadById,
       getLeadForRestaurant,
     }),
@@ -435,6 +451,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       addRestaurantToLeads,
       updateSettings,
       resetWorkspace,
+      applyServerLeads,
       getLeadById,
       getLeadForRestaurant,
     ],

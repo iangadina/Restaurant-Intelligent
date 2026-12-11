@@ -226,6 +226,13 @@ async function flush(): Promise<void> {
   }
 }
 
+/** Updates the baseline for records the server already applied (e.g. AI actions). */
+export function adoptServerLeads(leads: Lead[]): void {
+  for (const lead of leads) {
+    leadBaselines.set(lead.id, { content: contentKey(lead), updatedAt: lead.updatedAt });
+  }
+}
+
 async function waitForIdle(maxMs = 5_000): Promise<void> {
   const started = Date.now();
   while (syncing && Date.now() - started < maxMs) {
@@ -233,8 +240,7 @@ async function waitForIdle(maxMs = 5_000): Promise<void> {
   }
 }
 
-/** Restores the demo workspace on the server and adopts it as the baseline. */
-export async function resetRemoteWorkspace(): Promise<AppData | null> {
+/** Restores the demo workspace on the server and adopts it as the baseline. */export async function resetRemoteWorkspace(): Promise<AppData | null> {
   generation += 1;
   suspended = true;
   clearRetry();

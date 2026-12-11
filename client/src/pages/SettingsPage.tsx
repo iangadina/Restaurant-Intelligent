@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Bot,
   Building2,
   CheckCircle2,
   Database,
   Download,
   FileJson,
+  KeyRound,
   Mail,
   MapPin,
   Phone,
@@ -26,18 +28,29 @@ import { Field, Input, Select } from '@/components/ui/Form';
 import { Avatar } from '@/components/ui/Avatar';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useAppData } from '@/context/AppDataContext';
+import { useCopilot } from '@/context/CopilotContext';
 import { useToast } from '@/context/ToastContext';
+import {
+  fetchAiConfig,
+  saveAiConfig,
+  testAiConnection,
+  type AiConfig,
+  type AiProviderId,
+  type AiProviderInfo,
+  type AiTestResult,
+} from '@/services/aiService';
 import { DEFAULT_SCORING_WEIGHTS } from '@/services/leadScoringService';
 import { getStorageSummary } from '@/services/storage';
 import { exportLeadsCsv, exportRestaurantsCsv, exportWorkspaceJson } from '@/services/csvService';
 import { cn, formatDateTime, formatNumber } from '@/lib/utils';
 
-type TabId = 'profile' | 'business' | 'search' | 'data';
+type TabId = 'profile' | 'business' | 'search' | 'ai' | 'data';
 
 const TABS: Array<{ id: TabId; label: string; icon: typeof UserRound }> = [
   { id: 'profile', label: 'Profile', icon: UserRound },
   { id: 'business', label: 'Business', icon: Building2 },
   { id: 'search', label: 'Search & scoring', icon: Target },
+  { id: 'ai', label: 'AI copilot', icon: Bot },
   { id: 'data', label: 'Data & export', icon: Database },
 ];
 
@@ -59,13 +72,148 @@ export function SettingsPage() {
   } = useAppData();
   const toast = useToast();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<TabId>('profile');
+  const { refreshConfig: refreshCopilotConfig } = useCopilot();
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const [tab, setTab] = useState<TabId>(() =>
+    TABS.some((item) => item.id === requestedTab) ? (requestedTab as TabId) : 'profile',
+  );
   const [profile, setProfile] = useState(settings.profile);
   const [business, setBusiness] = useState(settings.business);
   const [defaultCity, setDefaultCity] = useState<City>(settings.defaultCity);
   const [scoring, setScoring] = useState(settings.scoring);
   const [exportPrefs, setExportPrefs] = useState(settings.export);
   const [resetOpen, setResetOpen] = useState(false);
+
+  const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
+  const [aiProviders, setAiProviders] = useState<AiProviderInfo[]>([]);
+  const [aiForm, setAiForm] = useState<{
+    provider: AiProviderId;
+    model: string;
+    baseUrl: string;
+    apiKey: string;
+  }>({ provider: 'cerebras', model: '', baseUrl: '', apiKey: '' });
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiTest, setAiTest] = useState<AiTestResult | null>(null);
+
+  const selectedProvider = useMemo(
+    () => aiProviders.find((item) => item.id === aiForm.provider) ?? null,
+    [aiProviders, aiForm.provider],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAiConfig()
+      .then((response) => {
+        if (cancelled) return;
+        setAiConfig(response.config);
+        setAiProviders(response.providers);
+        const provider =
+          response.config.provider === 'none' ? 'cerebras' : response.config.provider;
+        const info = response.providers.find((item) => item.id === provider);
+        setAiForm({
+          provider,
+          model: response.config.model || info?.defaultModel || '',
+          // Preserve a saved custom endpoint; env-only values stay implicit.
+          baseUrl: response.config.source === 'workspace' ? response.config.baseUrl : '',
+          apiKey: '',
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          toast.error('Could not load AI settings', 'Check that the API server is running.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [toast]);
+
+  const selectAiProvider = (provider: AiProviderId) => {
+    const info = aiProviders.find((item) => item.id === provider);
+    setAiForm((current) => ({
+      ...current,
+      provider,
+      model: info?.defaultModel ?? current.model,
+      baseUrl: '',
+    }));
+    setAiTest(null);
+  };
+
+  const saveAiSettings = async () => {
+    if (!aiForm.model.trim()) {
+      toast.error('Model required', 'Pick or type a model for this provider.');
+      return;
+    }
+    setAiSaving(true);
+    setAiTest(null);
+    try {
+      const response = await saveAiConfig({
+        provider: aiForm.provider,
+        model: aiForm.model.trim(),
+        baseUrl: aiForm.baseUrl.trim() || undefined,
+        apiKey: aiForm.apiKey.trim() || undefined,
+      });
+      setAiConfig(response.config);
+      setAiProviders(response.providers);
+      setAiForm((current) => ({ ...current, apiKey: '' }));
+      await refreshCopilotConfig();
+      toast.success('AI settings saved', `${response.config.provider} · ${response.config.model}`);
+    } catch (error) {
+      toast.error(
+        'Could not save AI settings',
+        error instanceof Error ? error.message : 'Try again.',
+      );
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const clearAiKey = async () => {
+    setAiSaving(true);
+    setAiTest(null);
+    try {
+      const response = await saveAiConfig({
+        provider: aiForm.provider,
+        model: aiForm.model.trim(),
+        baseUrl: aiForm.baseUrl.trim() || undefined,
+        clearApiKey: true,
+      });
+      setAiConfig(response.config);
+      setAiProviders(response.providers);
+      await refreshCopilotConfig();
+      toast.info('API key cleared', 'Add a new key before using the copilot again.');
+    } catch (error) {
+      toast.error(
+        'Could not clear the key',
+        error instanceof Error ? error.message : 'Try again.',
+      );
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const testAi = async () => {
+    setAiTesting(true);
+    setAiTest(null);
+    try {
+      const result = await testAiConnection();
+      setAiTest(result);
+      if (result.ok) {
+        toast.success('Provider reachable', `${result.model} replied in ${result.latencyMs} ms.`);
+      } else {
+        toast.error('Provider test failed', result.error ?? 'Check the key and model.');
+      }
+    } catch (error) {
+      toast.error(
+        'Provider test failed',
+        error instanceof Error ? error.message : 'Check the AI settings.',
+      );
+    } finally {
+      setAiTesting(false);
+    }
+  };
 
   useEffect(() => setProfile(settings.profile), [settings.profile]);
   useEffect(() => setBusiness(settings.business), [settings.business]);
@@ -127,7 +275,7 @@ export function SettingsPage() {
     <div className="page-enter space-y-5">
       <PageHeader
         title="Settings"
-        subtitle="Manage your profile, business, lead scoring and demo data."
+        subtitle="Manage your profile, business, lead scoring, AI copilot and demo data."
       />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_1fr]">
@@ -364,6 +512,216 @@ export function SettingsPage() {
                     </Button>
                   </div>
                 </CardBody>
+              </Card>
+            </>
+          ) : null}
+
+          {tab === 'ai' ? (
+            <>
+              <Card>
+                <CardHeader
+                  title="AI copilot provider"
+                  subtitle="Choose a provider, pick a model and store its API key. The key is encrypted on the server and never returned to the browser."
+                  icon={<Bot className="h-4 w-4" />}
+                  action={
+                    <span
+                      className={cn(
+                        'rounded-full px-2.5 py-1 text-[10px] font-bold ring-1 ring-inset',
+                        aiConfig?.configured
+                          ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+                          : 'bg-amber-50 text-amber-700 ring-amber-200',
+                      )}
+                    >
+                      {aiConfig?.configured ? 'Connected' : 'Needs setup'}
+                    </span>
+                  }
+                />
+                <CardBody className="space-y-4 pt-4">
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-ink-100 bg-ink-50/60 px-3 py-2 text-[10px] font-medium text-ink-500">
+                    <span className="inline-flex items-center gap-1.5">
+                      <KeyRound className="h-3 w-3" />
+                      {aiConfig?.hasApiKey
+                        ? `Key on file ${aiConfig.apiKeyHint}`
+                        : 'No key stored'}
+                    </span>
+                    <span className="text-ink-300">·</span>
+                    <span>
+                      {aiConfig?.source === 'workspace'
+                        ? 'Saved in this workspace'
+                        : aiConfig?.source === 'env'
+                          ? 'Using the server environment'
+                          : 'Nothing configured yet'}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field
+                      label="Provider"
+                      hint="Requests use each provider's OpenAI-compatible endpoint."
+                    >
+                      <Select
+                        value={aiForm.provider}
+                        data-testid="ai-provider"
+                        onChange={(event) => selectAiProvider(event.target.value as AiProviderId)}
+                      >
+                        {aiProviders
+                          .filter((provider) => provider.id !== 'mock')
+                          .map((provider) => (
+                            <option key={provider.id} value={provider.id}>
+                              {provider.label}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+
+                    <Field
+                      label="Model"
+                      hint="Pick a suggestion or type any model the provider exposes."
+                    >
+                      <Input
+                        list="ai-model-options"
+                        value={aiForm.model}
+                        data-testid="ai-model"
+                        onChange={(event) =>
+                          setAiForm((current) => ({ ...current, model: event.target.value }))
+                        }
+                        placeholder={selectedProvider?.defaultModel ?? 'model-id'}
+                      />
+                      <datalist id="ai-model-options">
+                        {(selectedProvider?.models ?? []).map((model) => (
+                          <option key={model} value={model} />
+                        ))}
+                      </datalist>
+                    </Field>
+
+                    <Field
+                      label="Base URL (optional)"
+                      hint={
+                        selectedProvider
+                          ? `Advanced. Leave blank for ${selectedProvider.defaultBaseUrl || 'the provider default'}.`
+                          : 'Advanced override for self-hosted or proxy endpoints.'
+                      }
+                      className="sm:col-span-2"
+                    >
+                      <Input
+                        value={aiForm.baseUrl}
+                        data-testid="ai-base-url"
+                        onChange={(event) =>
+                          setAiForm((current) => ({ ...current, baseUrl: event.target.value }))
+                        }
+                        placeholder={selectedProvider?.defaultBaseUrl ?? 'https://…/v1'}
+                      />
+                    </Field>
+
+                    <Field
+                      label="API key"
+                      hint={
+                        aiConfig?.hasApiKey
+                          ? `Leave blank to keep the current key (${aiConfig.apiKeyHint}).`
+                          : 'Stored encrypted; only the server reads it.'
+                      }
+                      className="sm:col-span-2"
+                    >
+                      <Input
+                        type="password"
+                        autoComplete="new-password"
+                        value={aiForm.apiKey}
+                        data-testid="ai-key"
+                        onChange={(event) =>
+                          setAiForm((current) => ({ ...current, apiKey: event.target.value }))
+                        }
+                        placeholder={aiConfig?.hasApiKey ? '••••••••  (unchanged)' : 'Paste the provider key'}
+                      />
+                    </Field>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 pt-3">
+                    <Button
+                      variant="primary"
+                      icon={<Save className="h-4 w-4" />}
+                      loading={aiSaving}
+                      onClick={() => void saveAiSettings()}
+                      data-testid="ai-save"
+                    >
+                      Save AI settings
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      icon={<Sparkles className="h-4 w-4" />}
+                      loading={aiTesting}
+                      disabled={!aiConfig?.configured}
+                      onClick={() => void testAi()}
+                      data-testid="ai-test"
+                    >
+                      Test connection
+                    </Button>
+                    {aiConfig?.hasApiKey ? (
+                      <Button
+                        variant="ghost"
+                        disabled={aiSaving}
+                        onClick={() => void clearAiKey()}
+                      >
+                        Clear key
+                      </Button>
+                    ) : null}
+                    <span className="ml-auto text-[10px] text-ink-400">
+                      Save changes before testing.
+                    </span>
+                  </div>
+
+                  {aiTest ? (
+                    <div
+                      className={cn(
+                        'flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px]',
+                        aiTest.ok
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-rose-200 bg-rose-50 text-rose-700',
+                      )}
+                    >
+                      {aiTest.ok ? (
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <div>
+                        <p className="font-semibold">
+                          {aiTest.ok ? 'Provider reachable' : 'Connection failed'}
+                        </p>
+                        <p className="mt-0.5 leading-relaxed">
+                          {aiTest.ok
+                            ? `${aiTest.model} replied in ${aiTest.latencyMs} ms${
+                                aiTest.reply ? `: “${aiTest.reply}”` : '.'
+                              }`
+                            : aiTest.error}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+                </CardBody>
+              </Card>
+
+              <Card className="p-4">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+                    <Sparkles className="h-4 w-4" />
+                  </span>
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold text-ink-900">
+                      {aiForm.provider === 'cerebras'
+                        ? 'Cerebras is the fastest option'
+                        : 'How the copilot stays safe'}
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-ink-500">
+                      {aiForm.provider === 'cerebras'
+                        ? 'Cerebras keys start with csk- and are free to create at cloud.cerebras.ai. qwen-3.8-27b is fast and cheap for tool calls; gpt-oss-120b reasons better on harder analysis.'
+                        : 'Provider keys are used only by the API server, encrypted at rest with AES-256-GCM. The browser never receives a key, and every write the copilot proposes waits for your confirmation.'}
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-ink-500">
+                      Switching provider or model takes effect immediately. If you rotate your
+                      SESSION_SECRET or AI_ENCRYPTION_KEY, re-enter the key here.
+                    </p>
+                  </div>
+                </div>
               </Card>
             </>
           ) : null}

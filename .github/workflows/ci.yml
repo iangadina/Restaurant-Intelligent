@@ -54,3 +54,9 @@ jobs:
         env:
           MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
           MONGOMS_DISABLE_POSTINSTALL: '1'
+
+      - name: Copilot smoke test
+        run: npm run smoke:ai
+        env:
+          MONGOMS_DOWNLOAD_DIR: ${{ github.workspace }}/.cache/mongodb-binaries
+          MONGOMS_DISABLE_POSTINSTALL: '1'

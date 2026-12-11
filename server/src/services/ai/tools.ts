@@ -1,0 +1,709 @@
+import { LeadModel } from '../../models/Lead';
+import { RestaurantModel } from '../../models/Restaurant';
+import type { AiToolDefinition } from './types';
+import { CITIES, LEAD_STATUSES, RESTAURANT_CATEGORIES, scoreForLead } from '../leadService';
+import { getWorkspaceSettings } from '../settingsService';
+import { getAnalyticsSummary } from '../analyticsService';
+import { createPendingAction, type PendingAction, type PendingTool } from './pending';
+import { toLead } from '../../lib/serialize';
+import { clamp } from '../../lib/utils';
+
+export interface ToolOutcome {
+  /** JSON string returned to the model as the tool result. */
+  content: string;
+  pending?: PendingAction;
+}
+
+export const AI_TOOLS: AiToolDefinition[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'search_venues',
+      description:
+        'Search the restaurant/venue database for potential leads. Use this before recommending venues. Returns venue ids, contact details, rating, review count and a 0-100 lead score.',
+      parameters: {
+        type: 'object',
+        properties: {
+          city: { type: 'string', enum: [...CITIES], description: 'Kenyan city to search.' },
+          category: {
+            type: 'string',
+            enum: [...RESTAURANT_CATEGORIES],
+            description: 'Optional cuisine/category filter.',
+          },
+          minRating: { type: 'number', minimum: 0, maximum: 5, description: 'Minimum Google rating.' },
+          query: { type: 'string', description: 'Optional text match on name, area or address.' },
+          limit: { type: 'integer', minimum: 1, maximum: 20, description: 'Maximum results. Default 8.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_leads',
+      description:
+        'List leads in the CRM, filtered by status, city, score or text. Use this to answer pipeline questions and to find lead ids before proposing changes.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: [...LEAD_STATUSES] },
+          city: { type: 'string', enum: [...CITIES] },
+          minScore: { type: 'number', minimum: 0, maximum: 100 },
+          query: { type: 'string', description: 'Text match on lead name, area, address or phone.' },
+          limit: { type: 'integer', minimum: 1, maximum: 20 },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_lead',
+      description: 'Load one lead with recent notes and activity history.',
+      parameters: {
+        type: 'object',
+        properties: { leadId: { type: 'string', description: 'The lead id.' } },
+        required: ['leadId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'workspace_summary',
+      description:
+        'Get workspace totals, pipeline counts, high-potential count, default city and the top-scoring leads.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'analytics_summary',
+      description: 'Get conversion metrics, status/city/category breakdowns and venue statistics.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_lead',
+      description:
+        'Propose adding a venue to the CRM. This queues an action for the owner to confirm; it is NOT saved until confirmed. Prefer passing restaurantId from search_venues.',
+      parameters: {
+        type: 'object',
+        properties: {
+          restaurantId: { type: 'string', description: 'Venue id from search_venues.' },
+          name: { type: 'string' },
+          category: { type: 'string', enum: [...RESTAURANT_CATEGORIES] },
+          address: { type: 'string' },
+          city: { type: 'string', enum: [...CITIES] },
+          area: { type: 'string' },
+          phone: { type: 'string' },
+          email: { type: 'string' },
+          website: { type: 'string' },
+          status: { type: 'string', enum: [...LEAD_STATUSES] },
+          note: { type: 'string', description: 'Optional first note.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_lead_status',
+      description:
+        'Propose moving one lead to a new pipeline status. Queues an action for owner confirmation; nothing changes until confirmed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadId: { type: 'string' },
+          status: { type: 'string', enum: [...LEAD_STATUSES] },
+        },
+        required: ['leadId', 'status'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'add_note',
+      description:
+        'Propose adding a note to a lead. Queues an action for owner confirmation; nothing is saved until confirmed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadId: { type: 'string' },
+          body: { type: 'string', maxLength: 2000 },
+        },
+        required: ['leadId', 'body'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'log_contact',
+      description:
+        'Propose logging that the owner contacted a lead by call, WhatsApp, email or website. Queues an action for confirmation.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadId: { type: 'string' },
+          channel: { type: 'string', enum: ['call', 'whatsapp', 'email', 'website'] },
+          note: { type: 'string', description: 'Optional short outcome note.' },
+        },
+        required: ['leadId', 'channel'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'bulk_update_status',
+      description:
+        'Propose changing the status of up to 25 leads at once. Queues an action for owner confirmation.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 25 },
+          status: { type: 'string', enum: [...LEAD_STATUSES] },
+        },
+        required: ['leadIds', 'status'],
+      },
+    },
+  },
+];
+
+export const TOOL_LABELS: Record<string, string> = {
+  search_venues: 'Searching venues',
+  list_leads: 'Reviewing leads',
+  get_lead: 'Reading lead details',
+  workspace_summary: 'Summarising the workspace',
+  analytics_summary: 'Calculating analytics',
+  create_lead: 'Preparing a new lead',
+  update_lead_status: 'Preparing a status change',
+  add_note: 'Preparing a note',
+  log_contact: 'Preparing a contact log',
+  bulk_update_status: 'Preparing a bulk update',
+};
+
+const MUTATING_TOOLS = new Set<PendingTool>([
+  'create_lead',
+  'update_lead_status',
+  'add_note',
+  'log_contact',
+  'bulk_update_status',
+]);
+
+function json(payload: unknown): string {
+  const text = JSON.stringify(payload);
+  if (text.length <= 16000) return text;
+  return `${text.slice(0, 16000)}… (truncated)`;
+}
+
+function errorContent(message: string): string {
+  return json({ error: message });
+}
+
+export function parseToolArguments(raw: string): Record<string, unknown> {
+  if (!raw || !raw.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('Tool arguments must be valid JSON.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Tool arguments must be a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function readString(value: unknown, max = 500): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, max);
+}
+
+function readEnum<T extends readonly string[]>(
+  value: unknown,
+  allowed: T,
+  field: string,
+): T[number] | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    throw new Error(`${field} must be one of: ${allowed.join(', ')}`);
+  }
+  return value as T[number];
+}
+
+function readNumber(
+  value: unknown,
+  field: string,
+  min: number,
+  max: number,
+): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) throw new Error(`${field} must be a number.`);
+  return clamp(parsed, min, max);
+}
+
+function readStringArray(value: unknown, maxItems: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const unique = new Set<string>();
+  for (const item of value.slice(0, maxItems)) {
+    if (typeof item === 'string' && item.trim()) unique.add(item.trim().slice(0, 80));
+  }
+  return [...unique];
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function scoringInput(lead: Record<string, unknown>) {
+  return {
+    rating: Number(lead.rating ?? 0),
+    reviewCount: Number(lead.reviewCount ?? 0),
+    phone: lead.phone as string | undefined,
+    email: lead.email as string | undefined,
+    website: lead.website as string | undefined,
+    address: lead.address as string | undefined,
+    city: lead.city as string | undefined,
+    area: lead.area as string | undefined,
+    lat: lead.lat as number | undefined,
+    lng: lead.lng as number | undefined,
+    category: lead.category as string | undefined,
+  };
+}
+
+function queueAction(
+  tool: PendingTool,
+  label: string,
+  args: Record<string, unknown>,
+  preview: Record<string, unknown>,
+): ToolOutcome {
+  const action = createPendingAction({ tool, label, args, preview });
+  return {
+    content: json({
+      status: 'awaiting_confirmation',
+      actionId: action.id,
+      summary: label,
+      instruction:
+        'This change has NOT been applied. Tell the owner what you proposed in one short sentence; they must confirm it in the interface.',
+    }),
+    pending: action,
+  };
+}
+
+async function searchVenues(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const settings = await getWorkspaceSettings();
+  const city = readEnum(args.city, CITIES, 'city') ?? settings.defaultCity;
+  const category = readEnum(args.category, RESTAURANT_CATEGORIES, 'category');
+  const minRating = readNumber(args.minRating, 'minRating', 0, 5);
+  const query = readString(args.query, 120);
+  const limit = Math.round(readNumber(args.limit, 'limit', 1, 20) ?? 8);
+
+  const filter: Record<string, unknown> = { city };
+  if (category) filter.category = category;
+  if (minRating !== undefined) filter.rating = { $gte: minRating };
+  if (query) {
+    const pattern = new RegExp(escapeRegex(query), 'i');
+    filter.$or = [{ name: pattern }, { area: pattern }, { address: pattern }];
+  }
+
+  const docs = await RestaurantModel.find(filter)
+    .sort({ rating: -1, reviewCount: -1 })
+    .limit(limit)
+    .lean();
+
+  const existing = await LeadModel.find({ restaurantId: { $in: docs.map((doc) => doc.id) } })
+    .select('id restaurantId')
+    .lean();
+  const leadByRestaurant = new Map(
+    existing.map((lead) => [String(lead.restaurantId), String(lead.id)]),
+  );
+
+  const venues = docs.map((doc) => ({
+    id: doc.id,
+    name: doc.name,
+    category: doc.category,
+    city: doc.city,
+    area: doc.area,
+    address: doc.address,
+    rating: doc.rating,
+    reviewCount: doc.reviewCount,
+    phone: doc.phone ?? null,
+    email: doc.email ?? null,
+    website: doc.website ?? null,
+    score: scoreForLead(scoringInput(doc as unknown as Record<string, unknown>), settings.scoring),
+    alreadyLeadId: leadByRestaurant.get(doc.id) ?? null,
+  }));
+
+  return {
+    content: json({
+      summary: `Found ${venues.length} venue${venues.length === 1 ? '' : 's'} in ${city}${
+        minRating !== undefined ? ` rated ${minRating}+` : ''
+      }.`,
+      count: venues.length,
+      city,
+      venues,
+    }),
+  };
+}
+
+async function listLeads(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const status = readEnum(args.status, LEAD_STATUSES, 'status');
+  const city = readEnum(args.city, CITIES, 'city');
+  const minScore = readNumber(args.minScore, 'minScore', 0, 100);
+  const query = readString(args.query, 120);
+  const limit = Math.round(readNumber(args.limit, 'limit', 1, 20) ?? 10);
+
+  const filter: Record<string, unknown> = {};
+  if (status) filter.status = status;
+  if (city) filter.city = city;
+  if (minScore !== undefined) filter.score = { $gte: minScore };
+  if (query) {
+    const pattern = new RegExp(escapeRegex(query), 'i');
+    filter.$or = [{ name: pattern }, { area: pattern }, { address: pattern }, { phone: pattern }];
+  }
+
+  const docs = await LeadModel.find(filter).sort({ score: -1 }).limit(limit).lean();
+  const leads = docs.map((doc) => {
+    const lead = toLead(doc);
+    return {
+      id: lead.id,
+      name: lead.name,
+      city: lead.city,
+      area: lead.area ?? null,
+      status: lead.status,
+      score: lead.score,
+      rating: lead.rating,
+      reviewCount: lead.reviewCount,
+      phone: lead.phone ?? null,
+      lastContactedAt: lead.lastContactedAt ?? null,
+    };
+  });
+
+  return {
+    content: json({
+      summary: `Found ${leads.length} lead${leads.length === 1 ? '' : 's'}${
+        status ? ` with status ${status}` : ''
+      }${city ? ` in ${city}` : ''}.`,
+      count: leads.length,
+      leads,
+    }),
+  };
+}
+
+async function getLead(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  if (!leadId) throw new Error('leadId is required.');
+  const doc = await LeadModel.findOne({ id: leadId }).lean();
+  if (!doc) throw new Error(`No lead found with id ${leadId}.`);
+  const lead = toLead(doc);
+  const byDate = (a: { createdAt: string }, b: { createdAt: string }) =>
+    b.createdAt.localeCompare(a.createdAt);
+
+  return {
+    content: json({
+      summary: `${lead.name} — ${lead.status}, score ${lead.score}.`,
+      lead: {
+        id: lead.id,
+        name: lead.name,
+        category: lead.category,
+        city: lead.city,
+        area: lead.area ?? null,
+        address: lead.address,
+        phone: lead.phone ?? null,
+        email: lead.email ?? null,
+        website: lead.website ?? null,
+        rating: lead.rating,
+        reviewCount: lead.reviewCount,
+        score: lead.score,
+        status: lead.status,
+        source: lead.source,
+        discoveredAt: lead.discoveredAt,
+        lastContactedAt: lead.lastContactedAt ?? null,
+        notes: [...lead.notes].sort(byDate).slice(0, 5),
+        recentActivity: [...lead.activities].sort(byDate).slice(0, 8),
+      },
+    }),
+  };
+}
+
+async function workspaceSummary(): Promise<ToolOutcome> {
+  const settings = await getWorkspaceSettings();
+  const [statusRows, totals, venueCount, top] = await Promise.all([
+    LeadModel.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+    LeadModel.aggregate([
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          avgScore: { $avg: '$score' },
+          highPotential: { $sum: { $cond: [{ $gte: ['$score', 80] }, 1, 0] } },
+          neverContacted: {
+            $sum: {
+              $cond: [{ $in: ['$status', ['New', 'Contacted']] }, 1, 0],
+            },
+          },
+        },
+      },
+    ]),
+    RestaurantModel.countDocuments(),
+    LeadModel.find({}).sort({ score: -1 }).limit(5).lean(),
+  ]);
+
+  const summary = totals[0] ?? {
+    total: 0,
+    avgScore: 0,
+    highPotential: 0,
+    neverContacted: 0,
+  };
+
+  return {
+    content: json({
+      summary: `${summary.total} leads across ${venueCount} venues; ${summary.highPotential} high potential.`,
+      owner: settings.profile.name,
+      defaultCity: settings.defaultCity,
+      totals: {
+        leads: summary.total,
+        venues: venueCount,
+        averageScore: Math.round((summary.avgScore ?? 0) * 10) / 10,
+        highPotential: summary.highPotential,
+        needingFollowUp: summary.neverContacted,
+      },
+      byStatus: Object.fromEntries(statusRows.map((row) => [row._id, row.count])),
+      topLeads: top.map((doc) => ({
+        id: doc.id,
+        name: doc.name,
+        status: doc.status,
+        score: doc.score,
+        city: doc.city,
+      })),
+      scoringWeights: settings.scoring,
+    }),
+  };
+}
+
+async function analyticsSummary(): Promise<ToolOutcome> {
+  const summary = await getAnalyticsSummary();
+  return {
+    content: json({
+      summary: `${summary.leads.total} leads, ${summary.leads.conversionRate}% converted, average score ${summary.leads.averageScore}.`,
+      ...summary,
+    }),
+  };
+}
+
+async function createLead(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const restaurantId = readString(args.restaurantId, 80);
+  const restaurant = restaurantId
+    ? await RestaurantModel.findOne({ id: restaurantId }).lean()
+    : null;
+
+  const name = readString(args.name, 160) ?? restaurant?.name;
+  const address = readString(args.address, 300) ?? restaurant?.address;
+  const city = readEnum(args.city, CITIES, 'city') ?? restaurant?.city;
+  const category =
+    readEnum(args.category, RESTAURANT_CATEGORIES, 'category') ?? restaurant?.category;
+
+  if (!name) throw new Error('name is required to create a lead.');
+  if (!address) throw new Error('address is required to create a lead.');
+  if (!city) throw new Error('city is required to create a lead.');
+  if (!category) throw new Error('category is required to create a lead.');
+
+  const existing = restaurantId
+    ? await LeadModel.findOne({ restaurantId }).lean()
+    : await LeadModel.findOne({ name: new RegExp(`^${escapeRegex(name)}$`, 'i') }).lean();
+  if (existing) {
+    return {
+      content: json({
+        summary: `${name} is already a lead.`,
+        existingLeadId: existing.id,
+        existingStatus: existing.status,
+      }),
+    };
+  }
+
+  const status = readEnum(args.status, LEAD_STATUSES, 'status') ?? 'New';
+
+  return queueAction(
+    'create_lead',
+    `Create a lead for ${name}`,
+    {
+      restaurantId: restaurantId ?? null,
+      name,
+      category,
+      address,
+      city,
+      area: readString(args.area, 120) ?? restaurant?.area ?? null,
+      phone: readString(args.phone, 60) ?? restaurant?.phone ?? null,
+      email: readString(args.email, 160) ?? restaurant?.email ?? null,
+      website: readString(args.website, 300) ?? restaurant?.website ?? null,
+      lat: restaurant?.lat ?? 0,
+      lng: restaurant?.lng ?? 0,
+      rating: restaurant?.rating ?? 0,
+      reviewCount: restaurant?.reviewCount ?? 0,
+      status,
+      note: readString(args.note, 2000) ?? null,
+    },
+    { name, city, category, status, phone: restaurant?.phone ?? null },
+  );
+}
+
+async function updateLeadStatus(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  const status = readEnum(args.status, LEAD_STATUSES, 'status');
+  if (!leadId) throw new Error('leadId is required.');
+  if (!status) throw new Error('status is required.');
+
+  const lead = await LeadModel.findOne({ id: leadId }).lean();
+  if (!lead) throw new Error(`No lead found with id ${leadId}.`);
+  if (lead.status === status) {
+    return {
+      content: json({ summary: `${lead.name} is already ${status}.`, leadId, status }),
+    };
+  }
+
+  return queueAction(
+    'update_lead_status',
+    `Move ${lead.name} to ${status}`,
+    { leadId, status },
+    { leadId, leadName: lead.name, from: lead.status, to: status },
+  );
+}
+
+async function addNote(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  const body = readString(args.body, 2000);
+  if (!leadId) throw new Error('leadId is required.');
+  if (!body) throw new Error('body is required.');
+
+  const lead = await LeadModel.findOne({ id: leadId }).lean();
+  if (!lead) throw new Error(`No lead found with id ${leadId}.`);
+
+  return queueAction(
+    'add_note',
+    `Add a note to ${lead.name}`,
+    { leadId, body },
+    { leadId, leadName: lead.name, body },
+  );
+}
+
+async function logContact(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  const channel = readEnum(args.channel, ['call', 'whatsapp', 'email', 'website'] as const, 'channel');
+  if (!leadId) throw new Error('leadId is required.');
+  if (!channel) throw new Error('channel is required.');
+
+  const lead = await LeadModel.findOne({ id: leadId }).lean();
+  if (!lead) throw new Error(`No lead found with id ${leadId}.`);
+
+  return queueAction(
+    'log_contact',
+    `Log a ${channel} contact for ${lead.name}`,
+    { leadId, channel, note: readString(args.note, 1000) ?? null },
+    { leadId, leadName: lead.name, channel },
+  );
+}
+
+async function bulkUpdateStatus(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadIds = readStringArray(args.leadIds, 25);
+  const status = readEnum(args.status, LEAD_STATUSES, 'status');
+  if (leadIds.length === 0) throw new Error('leadIds must contain at least one lead id.');
+  if (!status) throw new Error('status is required.');
+
+  const leads = await LeadModel.find({ id: { $in: leadIds } }).select('id name status').lean();
+  const changed = leads.filter((lead) => lead.status !== status);
+  if (changed.length === 0) {
+    return {
+      content: json({
+        summary: `No leads need changing${leads.length ? ` — all ${leads.length} are already ${status}` : ''}.`,
+      }),
+    };
+  }
+
+  return queueAction(
+    'bulk_update_status',
+    `Update ${changed.length} lead${changed.length === 1 ? '' : 's'} to ${status}`,
+    { leadIds: changed.map((lead) => lead.id), status },
+    {
+      leadIds: changed.map((lead) => lead.id),
+      leadNames: changed.slice(0, 8).map((lead) => lead.name),
+      to: status,
+    },
+  );
+}
+
+export async function executeTool(name: string, rawArgs: string): Promise<ToolOutcome> {
+  let args: Record<string, unknown>;
+  try {
+    args = parseToolArguments(rawArgs);
+  } catch (error) {
+    return { content: errorContent(error instanceof Error ? error.message : 'Invalid tool arguments.') };
+  }
+
+  try {
+    switch (name) {
+      case 'search_venues':
+        return await searchVenues(args);
+      case 'list_leads':
+        return await listLeads(args);
+      case 'get_lead':
+        return await getLead(args);
+      case 'workspace_summary':
+        return await workspaceSummary();
+      case 'analytics_summary':
+        return await analyticsSummary();
+      case 'create_lead':
+        return await createLead(args);
+      case 'update_lead_status':
+        return await updateLeadStatus(args);
+      case 'add_note':
+        return await addNote(args);
+      case 'log_contact':
+        return await logContact(args);
+      case 'bulk_update_status':
+        return await bulkUpdateStatus(args);
+      default:
+        return {
+          content: errorContent(
+            `Unknown tool "${name}". Available tools: ${AI_TOOLS.map((tool) => tool.function.name).join(', ')}.`,
+          ),
+        };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'The tool failed.';
+    console.warn(`[ai] tool ${name} failed: ${message}`);
+    return { content: errorContent(message) };
+  }
+}
+
+/** Pulls the short summary out of a tool result for the UI trace. */
+export function toolResultSummary(content: string): string {
+  try {
+    const parsed = JSON.parse(content) as {
+      summary?: unknown;
+      error?: unknown;
+      status?: unknown;
+    };
+    if (typeof parsed.error === 'string') return parsed.error;
+    if (typeof parsed.summary === 'string') {
+      return parsed.status === 'awaiting_confirmation'
+        ? `${parsed.summary} (awaiting confirmation)`
+        : parsed.summary;
+    }
+  } catch {
+    // Fall through.
+  }
+  return 'Done';
+}
+
+export function isMutatingTool(name: string): name is PendingTool {
+  return MUTATING_TOOLS.has(name as PendingTool);
+}

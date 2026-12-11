@@ -19,6 +19,7 @@
     "seed": "npm run seed -w server -- --force",
     "smoke": "npm run smoke -w server",
     "smoke:auth": "npm run smoke:auth -w server",
+    "smoke:ai": "npm run smoke:ai -w server",
     "test": "npm run test -w server",
     "typecheck": "npm run typecheck -w client && npm run typecheck -w server"
   },

@@ -15,6 +15,7 @@ import { leadsRouter } from './routes/leads';
 import { placesRouter } from './routes/places';
 import { settingsRouter } from './routes/settings';
 import { analyticsRouter } from './routes/analytics';
+import { aiRouter } from './routes/ai';
 
 export function createApp() {
   const app = express();
@@ -76,6 +77,7 @@ export function createApp() {
         places: '/api/places/search',
         settings: '/api/settings',
         analytics: '/api/analytics/summary',
+        ai: '/api/ai/config',
       },
     });
   });
@@ -86,6 +88,16 @@ export function createApp() {
   app.use('/api/places', placesRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/analytics', analyticsRouter);
+
+  // The copilot is the most expensive endpoint, so it gets its own limit.
+  const aiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many copilot requests. Wait a minute and try again.' },
+  });
+  app.use('/api/ai', aiLimiter, aiRouter);
 
   // In production the API can serve the built client as a single deployable.
   const indexHtml = path.join(config.clientDist, 'index.html');

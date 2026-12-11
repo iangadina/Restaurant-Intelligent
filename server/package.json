@@ -11,6 +11,7 @@
     "seed": "tsx src/scripts/seed.ts",
     "smoke": "tsx scripts/smoke.ts",
     "smoke:auth": "tsx scripts/authSmoke.ts",
+    "smoke:ai": "tsx scripts/aiSmoke.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit --pretty false"

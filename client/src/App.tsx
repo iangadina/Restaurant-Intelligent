@@ -4,6 +4,7 @@ import { AuthGate } from '@/components/AuthGate';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { AppDataProvider } from '@/context/AppDataContext';
 import { AuthProvider } from '@/context/AuthContext';
+import { CopilotProvider } from '@/context/CopilotContext';
 import { ToastProvider } from '@/context/ToastContext';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { DiscoveryPage } from '@/pages/DiscoveryPage';
@@ -22,21 +23,23 @@ export default function App() {
         <ToastProvider>
           <AuthGate>
             <AppDataProvider>
-              <BrowserRouter>
-                <Routes>
-                  <Route element={<AppLayout />}>
-                    <Route index element={<DashboardPage />} />
-                    <Route path="discover" element={<DiscoveryPage />} />
-                    <Route path="leads" element={<LeadsPage />} />
-                    <Route path="leads/:id" element={<LeadDetailPage />} />
-                    <Route path="pipeline" element={<PipelinePage />} />
-                    <Route path="map" element={<MapExplorerPage />} />
-                    <Route path="analytics" element={<AnalyticsPage />} />
-                    <Route path="settings" element={<SettingsPage />} />
-                    <Route path="*" element={<NotFoundPage />} />
-                  </Route>
-                </Routes>
-              </BrowserRouter>
+              <CopilotProvider>
+                <BrowserRouter>
+                  <Routes>
+                    <Route element={<AppLayout />}>
+                      <Route index element={<DashboardPage />} />
+                      <Route path="discover" element={<DiscoveryPage />} />
+                      <Route path="leads" element={<LeadsPage />} />
+                      <Route path="leads/:id" element={<LeadDetailPage />} />
+                      <Route path="pipeline" element={<PipelinePage />} />
+                      <Route path="map" element={<MapExplorerPage />} />
+                      <Route path="analytics" element={<AnalyticsPage />} />
+                      <Route path="settings" element={<SettingsPage />} />
+                      <Route path="*" element={<NotFoundPage />} />
+                    </Route>
+                  </Routes>
+                </BrowserRouter>
+              </CopilotProvider>
             </AppDataProvider>
           </AuthGate>
         </ToastProvider>

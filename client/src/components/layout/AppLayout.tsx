@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Topbar } from '@/components/layout/Topbar';
 import { GlobalSearch } from '@/components/layout/GlobalSearch';
+import { CopilotLauncher, CopilotPanel } from '@/components/copilot/CopilotPanel';
 import { cn } from '@/lib/utils';
 
 export function AppLayout() {
@@ -69,6 +70,8 @@ export function AppLayout() {
         </footer>
       </div>
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <CopilotLauncher />
+      <CopilotPanel />
     </div>
   );
 }
