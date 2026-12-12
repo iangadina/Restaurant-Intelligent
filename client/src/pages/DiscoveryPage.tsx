@@ -48,7 +48,7 @@ interface FilterState {
   category: RestaurantCategory | 'All';
   minRating: number;
   hasPhone: boolean;
-  hasWebsite: boolean;
+  website: 'any' | 'has' | 'none';
 }
 
 export function DiscoveryPage() {
@@ -64,7 +64,7 @@ export function DiscoveryPage() {
     category: 'All',
     minRating: 0,
     hasPhone: false,
-    hasWebsite: false,
+    website: 'any',
   };
 
   const [filters, setFilters] = useState<FilterState>(initialFilters);
@@ -81,7 +81,7 @@ export function DiscoveryPage() {
   const hasRun = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const runDiscovery = useCallback(async (next: FilterState) => {
+  const runDiscovery = useCallback(async (next: FilterState, refresh = false) => {
     const currentRun = ++runId.current;
     setLoading(true);
     setError(null);
@@ -92,7 +92,9 @@ export function DiscoveryPage() {
         category: next.category,
         minRating: next.minRating,
         hasPhone: next.hasPhone,
-        hasWebsite: next.hasWebsite,
+        hasWebsite: next.website === 'has',
+        missingWebsite: next.website === 'none',
+        refresh,
       };
       const nextResult = await restaurantDiscoveryService.search(discoveryFilters);
       if (currentRun !== runId.current) return;
@@ -135,7 +137,7 @@ export function DiscoveryPage() {
     }, 450);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.city, filters.category, filters.minRating, filters.hasPhone, filters.hasWebsite]);
+  }, [filters.city, filters.category, filters.minRating, filters.hasPhone, filters.website]);
 
   // Deep link from global search or dashboard.
   useEffect(() => {
@@ -188,7 +190,7 @@ export function DiscoveryPage() {
     filters.category !== 'All',
     filters.minRating > 0,
     filters.hasPhone,
-    filters.hasWebsite,
+    filters.website !== 'any',
     statusFilter !== 'All',
   ].filter(Boolean).length;
 
@@ -203,7 +205,7 @@ export function DiscoveryPage() {
       category: 'All',
       minRating: 0,
       hasPhone: false,
-      hasWebsite: false,
+      website: 'any',
     };
     setFilters(cleared);
     setStatusFilter('All');
@@ -225,7 +227,7 @@ export function DiscoveryPage() {
       return;
     }
     exportRestaurantsCsv(displayed);
-    toast.success('Results exported', `${displayed.length} demo restaurants downloaded as CSV.`);
+    toast.success('Results exported', `${displayed.length} restaurants downloaded as CSV.`);
   };
 
   const handleView = (restaurant: Restaurant) => {
@@ -247,7 +249,7 @@ export function DiscoveryPage() {
               variant="primary"
               icon={<Sparkles className="h-4 w-4" />}
               loading={loading}
-              onClick={() => void runDiscovery(filters)}
+              onClick={() => void runDiscovery(filters, true)}
             >
               Run discovery
             </Button>
@@ -277,6 +279,17 @@ export function DiscoveryPage() {
           {isLive ? liveProviderLabel : 'Demo data'}
         </Badge>
       </div>
+
+      {result && !loading && !result.meta.isDemo && result.meta.stored ? (
+        <div className="flex items-start gap-2.5 rounded-xl border border-ink-200 bg-ink-50/60 px-4 py-2.5 text-[11px] text-ink-600">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-400" />
+          <p>
+            <span className="font-semibold">Showing stored venues.</span> Filters reuse results from
+            earlier searches without spending another SerpAPI request. Press{' '}
+            <span className="font-semibold">Search</span> to check for new venues.
+          </p>
+        </div>
+      ) : null}
 
       {result && !loading && !result.meta.isDemo && typeof result.meta.newCount === 'number' ? (
         <div
@@ -316,7 +329,7 @@ export function DiscoveryPage() {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void runDiscovery(filters);
+            void runDiscovery(filters, true);
           }}
           className="space-y-3"
         >
@@ -382,11 +395,18 @@ export function DiscoveryPage() {
               onChange={(checked) => update('hasPhone', checked)}
               label={<span className="text-[11px]">Has phone</span>}
             />
-            <Checkbox
-              checked={filters.hasWebsite}
-              onChange={(checked) => update('hasWebsite', checked)}
-              label={<span className="text-[11px]">Has website</span>}
-            />
+            <label className="flex items-center gap-1.5 text-[11px] text-ink-600">
+              Website
+              <select
+                value={filters.website}
+                onChange={(event) => update('website', event.target.value as FilterState['website'])}
+                className="rounded-lg border border-ink-200 bg-white px-2 py-1 text-[11px] font-medium text-ink-700 focus:border-brand-400 focus:outline-none"
+              >
+                <option value="any">Any</option>
+                <option value="has">Has website</option>
+                <option value="none">No website</option>
+              </select>
+            </label>
             <span className="hidden h-3 w-px bg-ink-200 sm:block" />
             <label className="flex items-center gap-1.5 text-[11px] text-ink-600">
               Lead status
@@ -428,7 +448,8 @@ export function DiscoveryPage() {
           {result && !loading ? (
             <>
               <span className="text-[10px] text-ink-400">
-                · {result.meta.provider === 'mock' ? 'simulated' : 'live'} · {result.meta.durationMs}ms
+                · {result.meta.provider === 'mock' ? 'simulated' : 'live'} ·{' '}
+                {result.meta.stored ? 'stored' : `${result.meta.durationMs}ms`}
               </span>
               {result.meta.isDemo ? (
                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">

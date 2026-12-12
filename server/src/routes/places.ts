@@ -4,8 +4,10 @@ import { CITIES } from '../types';
 import { config } from '../config/env';
 import { sampleRestaurants } from '../data/restaurants';
 import { badGateway } from '../lib/errors';
-import { categoryFromText } from '../lib/restaurantMapping';
+import { categoryFromText, isFoodVenue } from '../lib/restaurantMapping';
+import { toRestaurant as serializeRestaurant } from '../lib/serialize';
 import { asyncHandler } from '../lib/validate';
+import { RestaurantModel } from '../models/Restaurant';
 import { mapSerpApiRestaurant, searchSerpApiLocal } from '../services/serpApiService';
 import { storeDiscoveredRestaurants, type DiscoveryPersistence } from '../services/discoveryStore';
 
@@ -42,8 +44,8 @@ interface LiveSearch extends LiveSearchPayload {
 const inflight = new Map<string, Promise<LiveSearch>>();
 
 /**
- * Search identity covers only what changes the upstream query. Rating, phone
- * and website filters are applied after storage, so changing them never spends
+ * Search identity covers only what changes the upstream query. Rating, contact
+ * and website filters are applied after lookup, so changing them never spends
  * another SerpAPI request or changes which venues are stored.
  */
 function discoverySearchKey(filters: DiscoveryFilters): string {
@@ -54,15 +56,89 @@ function discoverySearchKey(filters: DiscoveryFilters): string {
   });
 }
 
+const STORED_STOP_WORDS = new Set([
+  'and',
+  'best',
+  'for',
+  'in',
+  'kenya',
+  'near',
+  'of',
+  'restaurant',
+  'restaurants',
+  'the',
+  'top',
+  'with',
+]);
+
+function storedQueryTokens(filters: DiscoveryFilters): string[] {
+  const base = filters.query?.trim();
+  if (!base) return [];
+  return base
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 2 && !STORED_STOP_WORDS.has(token));
+}
+
+function matchesStoredQuery(restaurant: Restaurant, filters: DiscoveryFilters): boolean {
+  const tokens = storedQueryTokens(filters);
+  if (tokens.length === 0) return true;
+  const haystack = [
+    restaurant.name,
+    restaurant.category,
+    restaurant.city,
+    restaurant.area,
+    restaurant.address,
+    restaurant.description ?? '',
+  ]
+    .join(' ')
+    .toLowerCase();
+  return tokens.every((token) => haystack.includes(token));
+}
+
 function applyFilters(restaurants: Restaurant[], filters: DiscoveryFilters): Restaurant[] {
   return restaurants
     .filter((restaurant) => restaurant.rating >= (filters.minRating ?? 0))
     .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
     .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
+    .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
     .filter((restaurant) =>
       filters.category && filters.category !== 'All' ? restaurant.category === filters.category : true,
     )
     .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
+}
+
+/**
+ * Serves already stored venues for a search without calling SerpAPI. Used for
+ * filter changes and page loads; a venue is only fetched live when the owner
+ * presses Search/Run discovery.
+ */
+async function searchStored(filters: DiscoveryFilters): Promise<Restaurant[]> {
+  const query: Record<string, unknown> = {};
+  if (filters.city && filters.city !== 'All') query.city = filters.city;
+
+  const docs = await RestaurantModel.find(query).lean();
+  const base = docs
+    .map((doc) => serializeRestaurant(doc))
+    .filter((restaurant) =>
+      isFoodVenue({ name: restaurant.name, description: restaurant.description }),
+    )
+    .filter((restaurant) => matchesStoredQuery(restaurant, filters))
+    .filter((restaurant) =>
+      filters.category && filters.category !== 'All'
+        ? restaurant.category === filters.category
+        : true,
+    );
+
+  return applyFilters(base, filters);
+}
+
+function providerFromRestaurants(restaurants: Restaurant[]): DiscoveryResult['meta']['provider'] {
+  if (restaurants.some((restaurant) => restaurant.source === 'serpapi')) return 'serpapi';
+  if (restaurants.some((restaurant) => restaurant.source === 'google')) return 'google';
+  if (config.googlePlacesApiKey) return 'google';
+  if (config.serpApiKey) return 'serpapi';
+  return 'mock';
 }
 
 function toCity(value: string | undefined, fallback: City): City {
@@ -118,9 +194,20 @@ function toRestaurant(place: GooglePlace, fallbackCity: City): Restaurant | null
   const lng = place.location?.longitude;
   if (typeof lat !== 'number' || typeof lng !== 'number') return null;
 
+  const name = place.displayName?.text ?? 'Unknown venue';
+  if (
+    !isFoodVenue({
+      name,
+      type: place.primaryType,
+      types: place.primaryTypeDisplayName?.text ? [place.primaryTypeDisplayName.text] : [],
+    })
+  ) {
+    return null;
+  }
+
   return {
     id: `g-${place.id}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
-    name: place.displayName?.text ?? 'Unknown venue',
+    name,
     category: mapCategory(place),
     city: cityFromComponents(place, fallbackCity),
     area: areaFromComponents(place),
@@ -248,6 +335,7 @@ function searchMock(filters: DiscoveryFilters, note?: string): DiscoveryResult {
     .filter((restaurant) => restaurant.rating >= (filters.minRating ?? 0))
     .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
     .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
+    .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
     .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
 
   return {
@@ -319,20 +407,51 @@ placesRouter.post(
   '/search',
   asyncHandler(async (req, res) => {
     const body = req.body ?? {};
+    const website =
+      body.website === 'has' || body.website === 'none'
+        ? body.website
+        : body.hasWebsite === true
+          ? 'has'
+          : body.missingWebsite === true
+            ? 'none'
+            : 'any';
     const filters: DiscoveryFilters = {
       query: typeof body.query === 'string' ? body.query : '',
       city: typeof body.city === 'string' ? (body.city as City) : 'All',
       category: typeof body.category === 'string' ? (body.category as RestaurantCategory) : 'All',
       minRating: Number.isFinite(Number(body.minRating)) ? Number(body.minRating) : undefined,
       hasPhone: Boolean(body.hasPhone),
-      hasWebsite: Boolean(body.hasWebsite),
+      hasWebsite: website === 'has',
+      missingWebsite: website === 'none',
     };
-
+    const refresh = body.refresh === true;
     const searchKey = discoverySearchKey(filters);
     const started = Date.now();
 
     if (!config.googlePlacesApiKey && !config.serpApiKey) {
       res.json(searchMock(filters));
+      return;
+    }
+
+    // Filter changes and page loads read stored venues; only an explicit
+    // search spends a SerpAPI request.
+    if (!refresh) {
+      const stored = await searchStored(filters);
+      res.json({
+        restaurants: stored,
+        meta: {
+          provider: providerFromRestaurants(stored),
+          query: filters.query ?? '',
+          city: filters.city ?? 'All',
+          durationMs: Date.now() - started,
+          isDemo: false,
+          stored: true,
+          note:
+            stored.length > 0
+              ? 'Showing venues already stored from earlier live searches. Press Search to check SerpAPI for new venues.'
+              : 'No stored venues match these filters. Press Search to check SerpAPI.',
+        },
+      } satisfies DiscoveryResult);
       return;
     }
 

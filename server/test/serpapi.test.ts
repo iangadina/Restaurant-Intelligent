@@ -55,6 +55,37 @@ describe('SerpAPI discovery mapping', () => {
     expect(mapSerpApiRestaurant({ ...base, latitude: undefined }, 'Nairobi')).toBeNull();
     expect(mapSerpApiRestaurant({ ...base, longitude: undefined }, 'Nairobi')).toBeNull();
   });
+
+  it('rejects non-restaurant businesses from name searches', () => {
+    const nonFood: SerpApiLocalResult[] = [
+      { ...base, title: 'Riverside Primary School', type: 'Primary school', types: [], placeId: 'p3' },
+      {
+        ...base,
+        title: 'Starlight Electronics',
+        type: 'Electronics repair shop',
+        types: [],
+        placeId: 'p4',
+      },
+      { ...base, title: 'Starlight Hotel', type: 'Hotel', types: [], placeId: 'p5' },
+      { ...base, title: 'City Hardware', type: 'Hardware store', types: ['Hardware store'], placeId: 'p6' },
+      {
+        ...base,
+        title: 'Starlight Cereals Shop',
+        type: 'Wholesale food store',
+        types: [],
+        placeId: 'p8',
+      },
+    ];
+    for (const result of nonFood) {
+      expect(mapSerpApiRestaurant(result, 'Nairobi')).toBeNull();
+    }
+    expect(
+      mapSerpApiRestaurant(
+        { ...base, title: 'Starlight Chicken', type: undefined, types: [], placeId: 'p7' },
+        'Nairobi',
+      )?.category,
+    ).toBe('Continental');
+  });
 });
 
 describe('SerpAPI official website selection', () => {

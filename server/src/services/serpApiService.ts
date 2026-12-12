@@ -1,5 +1,10 @@
 import { config } from '../config/env';
-import { cityFromAddress, categoryFromText, priceLevelFromText } from '../lib/restaurantMapping';
+import {
+  cityFromAddress,
+  categoryFromText,
+  isFoodVenue,
+  priceLevelFromText,
+} from '../lib/restaurantMapping';
 import type { City, Restaurant } from '../types';
 
 /**
@@ -239,6 +244,18 @@ export function mapSerpApiRestaurant(
   fallbackCity: City,
 ): Restaurant | null {
   if (typeof result.latitude !== 'number' || typeof result.longitude !== 'number') return null;
+  // Free-text Maps searches also return schools, shops and hotels. Keep only
+  // venues with a food or drink signal so name searches stay relevant.
+  if (
+    !isFoodVenue({
+      name: result.title,
+      type: result.type,
+      types: result.types,
+      description: result.description,
+    })
+  ) {
+    return null;
+  }
   const address = result.address ?? '';
   const idPart = result.placeId ? result.placeId : slug(`${result.title}-${address}`);
   if (!idPart) return null;

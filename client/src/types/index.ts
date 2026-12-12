@@ -198,6 +198,10 @@ export interface DiscoveryFilters {
   minRating?: number;
   hasPhone?: boolean;
   hasWebsite?: boolean;
+  /** Only venues with no website, used by the discovery filter. */
+  missingWebsite?: boolean;
+  /** Ask the API to check SerpAPI instead of reading stored venues. */
+  refresh?: boolean;
 }
 
 export interface DiscoveryResult {
@@ -208,6 +212,8 @@ export interface DiscoveryResult {
     city: string;
     durationMs: number;
     isDemo: boolean;
+    /** True when results came from stored venues instead of a live request. */
+    stored?: boolean;
     newCount?: number;
     existingCount?: number;
     checkedAt?: string;

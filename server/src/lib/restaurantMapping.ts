@@ -1,6 +1,163 @@
 import type { City, RestaurantCategory } from '../types';
 import { CITIES } from '../types';
 
+/**
+ * Google Maps returns every kind of business for a free-text query. These
+ * patterns keep hardware stores, schools and hotels out of restaurant
+ * discovery while accepting bars, cafes, bakeries and restaurants.
+ */
+const FOOD_VENUE = new RegExp(
+  [
+    'restaurant',
+    'cafe',
+    'coffee',
+    'bakery',
+    '\\bbar\\b',
+    '\\bpub\\b',
+    'bistro',
+    'grill',
+    'pizz',
+    'sushi',
+    '\\bdeli\\b',
+    'diner',
+    'eatery',
+    'food',
+    'meal',
+    'ice cream',
+    'juice',
+    'buffet',
+    'steak',
+    'seafood',
+    'shawarma',
+    'lounge',
+    'brewery',
+    'winery',
+    'tea house',
+    'chicken',
+    'burger',
+    'bbq',
+    'barbecue',
+    'smoothie',
+    'dessert',
+    'creamery',
+    'noodle',
+    'ramen',
+    'taco',
+    'kebab',
+    'pastry',
+    'sandwich',
+    'breakfast',
+    'brunch',
+  ].join('|'),
+);
+
+const NON_FOOD_VENUE = new RegExp(
+  [
+    'school',
+    'university',
+    'college',
+    'academy',
+    'institute',
+    'store',
+    'shop',
+    'market',
+    'mall',
+    'hotel',
+    'lodging',
+    'motel',
+    'apartment',
+    'repair',
+    'gas station',
+    'fuel',
+    'hospital',
+    'clinic',
+    'pharmacy',
+    '\\bbank\\b',
+    '\\batm\\b',
+    'office',
+    'church',
+    'mosque',
+    'gym',
+    'fitness',
+    'salon',
+    '\\bspa\\b',
+    'laundry',
+    'warehouse',
+    'wholesal',
+    'manufactur',
+    'factory',
+    'station',
+    'airport',
+    'parking',
+    'real estate',
+    'agency',
+    'consult',
+    'electronics',
+    'hardware',
+    'furniture',
+    'boutique',
+    'cosmetic',
+    'mobile phone',
+    'communication',
+    'grocery',
+    'supermarket',
+    'butcher',
+    'liquor',
+    'travel',
+    'tour',
+    '\\bcar\\b',
+    'auto',
+    'motorcycle',
+    'transport',
+    'logistics',
+    'freight',
+    'business center',
+    'event planner',
+    'education',
+  ].join('|'),
+);
+
+function venueText(input: {
+  name?: string;
+  type?: string;
+  types?: string[];
+  description?: string;
+}): { typeText: string; nameText: string } {
+  return {
+    typeText: [input.type, ...(input.types ?? []), input.description ?? '']
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase(),
+    nameText: (input.name ?? '').toLowerCase(),
+  };
+}
+
+/** True only when the provider gives a positive food/drink signal. */
+export function isFoodVenue(input: {
+  name?: string;
+  type?: string;
+  types?: string[];
+  description?: string;
+}): boolean {
+  const { typeText, nameText } = venueText(input);
+  // Reject retail/education types even when they mention food ("wholesale
+  // food store") before accepting a weaker food word.
+  if (NON_FOOD_VENUE.test(typeText)) return false;
+  if (FOOD_VENUE.test(typeText)) return true;
+  return FOOD_VENUE.test(nameText);
+}
+
+/** Lenient legacy check: only rejects an explicit non-food type. */
+export function isClearlyNonFoodVenue(input: {
+  name?: string;
+  type?: string;
+  types?: string[];
+  description?: string;
+}): boolean {
+  const { typeText } = venueText(input);
+  return Boolean(typeText) && NON_FOOD_VENUE.test(typeText) && !FOOD_VENUE.test(typeText);
+}
+
 /** Maps provider type labels and names to the app's restaurant categories. */
 export function categoryFromText(raw: string): RestaurantCategory {
   const text = raw.toLowerCase();

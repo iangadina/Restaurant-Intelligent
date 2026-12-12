@@ -9,6 +9,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "seed": "tsx src/scripts/seed.ts",
+    "cleanup:venues": "tsx src/scripts/cleanupVenues.ts",
     "smoke": "tsx scripts/smoke.ts",
     "smoke:auth": "tsx scripts/authSmoke.ts",
     "smoke:ai": "tsx scripts/aiSmoke.ts",

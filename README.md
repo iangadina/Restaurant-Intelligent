@@ -16,7 +16,7 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 - **Map explorer** — city-wide restaurant map with filters and quick lead creation.
 - **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
 - **AI copilot** — a docked assistant (⌘J) that searches venues, reads the pipeline, researches public websites and prepares lead updates. Every write is a proposal you confirm; applied changes are logged with actor `AI Assistant`. Provider, model and API key are switchable in Settings.
-- **Web research** — a Research panel on each lead and two copilot tools (`research_venue`, `fetch_website`) that read the venue's public pages and, when configured, Google Places or SerpAPI web results. Returns a summary, menu highlights, hours, social links, cited web snippets and source URLs. Nothing is saved until you press **Save to lead**.
+- **Web research** — a Research panel on each lead and three copilot tools (`research_venue`, `fetch_website`, `search_web`) that read the venue's public pages and, when configured, Google Places or SerpAPI web results. Returns a summary, menu highlights, hours, social links, cited web snippets and source URLs. Nothing is saved until you press **Save to lead**.
 - **Settings** — personal profile, business details, default search city, scoring weights, AI provider/model/key, export preferences, workspace backup and a clear-workspace action.
 - **Private by default** — single-owner password login with signed, httpOnly session cookies, Helmet security headers and API rate limiting.
 - **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly. Edits sync per lead with optimistic concurrency, conflict merges and exponential backoff.
@@ -137,7 +137,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 >
 > **Live vs demo:** with either discovery key set, results come from the live provider and a provider failure is shown as an error — the server does not silently fall back to demo venues. Demo data is served only when no discovery key is configured. When both keys exist, Google Places is used first and SerpAPI is the fallback.
 >
-> SerpAPI calls count against your plan. Google Maps returns 20 venues per page, so a discovery with `SERPAPI_MAX_RESULTS=100` uses up to five requests. Every live search is compared with the venues already stored in MongoDB, and the response reports how many results are new. Concurrent identical searches are collapsed into one upstream call. Research is cached for 24 hours.
+> SerpAPI calls count against your plan. Google Maps returns 20 venues per page, so a discovery with `SERPAPI_MAX_RESULTS=100` uses up to five requests. Pressing **Search** checks the live provider and reports how many venues are new; changing city, category, rating, phone or website filters reuses the venues already stored in MongoDB and never calls SerpAPI. Discovery keeps only venues with a food or drink signal, so name searches no longer return schools, shops and hotels. Concurrent identical searches are collapsed into one upstream call. Research is cached for 24 hours.
 
 ## Commands
 
@@ -150,6 +150,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `npm run typecheck` | Type-check client and server |
 | `npm start` | Run the compiled API (`server/dist`) |
 | `npm run seed` | Force-restore the demo workspace |
+| `npm run cleanup:venues -w server` | Remove stored venues that are not restaurants (leads are preserved) |
 | `npm run smoke` | End-to-end API test against in-memory MongoDB |
 | `npm run smoke:auth` | Integration test for login, session cookies and route protection |
 | `npm run smoke:ai` | Copilot integration test with the deterministic mock provider |
@@ -186,7 +187,7 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `GET` | `/analytics/summary` | Pipeline, city and category aggregates |
 | `GET` | `/analytics/acquisition` | Monthly lead and conversion counts |
 | `GET` | `/places/status` | Which discovery provider is live (`google`, `serpapi` or `mock`) |
-| `POST` | `/places/search` | Discovery search: Google Places, SerpAPI or demo data |
+| `POST` | `/places/search` | Discovery search; `refresh: true` checks the live provider, otherwise stored venues are filtered locally |
 | `POST` | `/research/venue` | Read a venue's public website and optional Google place; returns research without saving |
 | `GET` | `/ai/config` | Effective provider/model plus a masked key hint (never the key) |
 | `PUT` | `/ai/config` | Save provider, model, base URL and API key |
@@ -232,7 +233,7 @@ The copilot lives in a right-side panel opened with **⌘J / Ctrl+J** or the flo
 
 | Kind | Tools |
 | --- | --- |
-| Read | `search_venues`, `list_leads`, `get_lead`, `workspace_summary`, `analytics_summary`, `research_venue`, `fetch_website` |
+| Read | `search_venues`, `list_leads`, `get_lead`, `workspace_summary`, `analytics_summary`, `research_venue`, `fetch_website`, `search_web` |
 | Write (queued) | `create_lead`, `update_lead_status`, `add_note`, `log_contact`, `bulk_update_status` (max 25 leads) |
 
 Read tools run immediately. Write tools validate their arguments, then queue a single-use action that expires after 15 minutes. On confirmation the server applies the change and records it in the lead's activity timeline with the actor `AI Assistant`. The model cannot delete leads, change settings, send messages or place calls.
@@ -270,7 +271,7 @@ Open any lead and use the **Web research** card. The server reads the venue's ho
 - booking, social and website links
 - every source URL and when it was checked
 
-Research is **read-only**. The card shows the result first; press **Save to lead** to store it on the lead, where it appears alongside notes and activity. Saving is a normal lead update, so it syncs per entity and records a `Saved public web research` activity. The copilot can also call `research_venue` and `fetch_website`; it must cite the returned source URLs and cannot save research without you.
+Research is **read-only**. The card shows the result first; press **Save to lead** to store it on the lead, where it appears alongside notes and activity. Saving is a normal lead update, so it syncs per entity and records a `Saved public web research` activity. The copilot can also call `research_venue`, `fetch_website` and `search_web`; it must cite the returned source URLs and cannot save research without you.
 
 **Safety and limits**
 
@@ -334,7 +335,7 @@ MongoDB 4.4 binaries need OpenSSL 1.1 (`libssl1.1`), which newer distributions n
 - Use a real MongoDB deployment (Atlas or a managed cluster) and set `MONGODB_URI`, `CLIENT_ORIGIN` and `SERVE_CLIENT` accordingly.
 - Put the API behind HTTPS so the session cookie is sent with `Secure`.
 - Per-lead writes use optimistic concurrency and merge note/activity conflicts. Workspace settings remain last-write-wins, which is fine for a single owner; add versioning there if multiple sessions edit settings at the same time.
-- Set `GOOGLE_PLACES_API_KEY` for official place details, or `SERPAPI_API_KEY` for live Google Maps discovery plus web research. Discovery fetches up to `SERPAPI_MAX_RESULTS` venues in pages of 20, stores them in MongoDB, and reports new versus already-known venues; research is cached for 24 hours.
+- Set `GOOGLE_PLACES_API_KEY` for official place details, or `SERPAPI_API_KEY` for live Google Maps discovery plus web research. Discovery fetches up to `SERPAPI_MAX_RESULTS` venues in pages of 20, stores them in MongoDB, and reports new versus already-known venues. Filter changes read the stored venues, so only an explicit search spends provider credits. Research is cached for 24 hours.
 - With either live discovery key set, upstream failures return an error instead of demo venues. This keeps the operator from mistaking fictional data for live results.
 - Web research reads public websites only, honours `robots.txt`, rejects private network addresses and caches results. Set `RESEARCH_RESPECT_ROBOTS=false` only if you understand the trade-off.
 - Configure the AI provider from Settings, or set `AI_PROVIDER`, `AI_MODEL` and `AI_API_KEY` on the server. Keep `AI_ENCRYPTION_KEY` (or `SESSION_SECRET`) stable, otherwise stored keys must be re-entered.

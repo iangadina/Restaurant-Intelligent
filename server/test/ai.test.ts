@@ -6,7 +6,7 @@ import {
   pendingActionCount,
   takePendingAction,
 } from '../src/services/ai/pending';
-import { parseToolArguments, toolResultSummary } from '../src/services/ai/tools';
+import { AI_TOOLS, parseToolArguments, toolResultSummary } from '../src/services/ai/tools';
 import { runCopilot, type CopilotEvent } from '../src/services/ai/loop';
 import { AiProviderError } from '../src/services/ai/provider';
 import type { AiProvider, ProviderEvent } from '../src/services/ai/types';
@@ -105,6 +105,12 @@ describe('tool argument parsing', () => {
     expect(
       toolResultSummary('{"status":"awaiting_confirmation","summary":"Add a note to X"}'),
     ).toBe('Add a note to X (awaiting confirmation)');
+  });
+
+  it('exposes a read-only web search tool', () => {
+    const tool = AI_TOOLS.find((item) => item.function.name === 'search_web');
+    expect(tool).toBeDefined();
+    expect(tool?.function.parameters.required).toContain('query');
   });
 });
 

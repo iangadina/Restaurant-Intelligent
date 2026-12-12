@@ -29,6 +29,8 @@ export class GooglePlacesService implements RestaurantDiscoveryService {
         minRating: filters.minRating,
         hasPhone: filters.hasPhone,
         hasWebsite: filters.hasWebsite,
+        missingWebsite: filters.missingWebsite,
+        refresh: filters.refresh === true,
       }),
     });
 
