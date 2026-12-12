@@ -86,10 +86,12 @@ export function Topbar({
           <Search className="h-5 w-5" />
         </button>
 
-        <span className="hidden items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[10px] font-bold text-brand-700 sm:inline-flex">
-          <Database className="h-3 w-3" />
-          DEMO DATA
-        </span>
+        {leads.some((lead) => lead.source === 'Google Places (Demo)') ? (
+          <span className="hidden items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[10px] font-bold text-brand-700 sm:inline-flex">
+            <Database className="h-3 w-3" />
+            DEMO DATA
+          </span>
+        ) : null}
 
         <Popover
           panelClassName="w-[340px] p-0"

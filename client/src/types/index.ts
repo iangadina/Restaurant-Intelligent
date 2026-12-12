@@ -204,6 +204,7 @@ export interface DiscoveryResult {
     city: string;
     durationMs: number;
     isDemo: boolean;
+    cached?: boolean;
     note: string;
   };
 }

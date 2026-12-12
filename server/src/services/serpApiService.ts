@@ -115,18 +115,78 @@ function parseLocalResult(raw: Record<string, unknown>): SerpApiLocalResult | nu
   };
 }
 
-/** Google Maps search results, normalised for the discovery screen. */
-export async function searchSerpApiLocal(query: string, limit = 20): Promise<SerpApiLocalResult[]> {
-  const payload = await serpApiRequest({
-    engine: 'google_maps',
-    type: 'search',
-    q: query,
-  });
-  const raw = payload.local_results ?? (payload.place_results ? [payload.place_results] : []);
+const SERP_PAGE_SIZE = 20;
+const SERP_MAX_RESULTS = 100;
+
+function resultKey(result: SerpApiLocalResult): string {
+  return result.placeId ?? `${result.title}|${result.address ?? ''}`;
+}
+
+function resultsFromPayload(
+  payload: SerpApiPayload,
+  includePlaceResult: boolean,
+): SerpApiLocalResult[] {
+  const raw = payload.local_results ?? (includePlaceResult && payload.place_results ? [payload.place_results] : []);
   return raw
     .map(parseLocalResult)
-    .filter((result): result is SerpApiLocalResult => Boolean(result))
-    .slice(0, limit);
+    .filter((result): result is SerpApiLocalResult => Boolean(result));
+}
+
+/**
+ * Google Maps search results, normalised for the discovery screen.
+ *
+ * The provider returns 20 venues per page. We fetch the remaining pages in
+ * parallel (bounded by `limit` and SERP_MAX_RESULTS) and de-duplicate by place
+ * id so a city search can surface far more than 20 venues.
+ */
+export async function searchSerpApiLocal(
+  query: string,
+  limit = SERP_PAGE_SIZE,
+): Promise<SerpApiLocalResult[]> {
+  const requested = Math.max(1, Math.min(SERP_MAX_RESULTS, Math.floor(limit) || SERP_PAGE_SIZE));
+  const pageCount = Math.ceil(requested / SERP_PAGE_SIZE);
+
+  const fetchPage = (page: number) =>
+    serpApiRequest({
+      engine: 'google_maps',
+      type: 'search',
+      q: query,
+      ...(page > 0 ? { start: String(page * SERP_PAGE_SIZE) } : {}),
+    });
+
+  const firstPayload = await fetchPage(0);
+  const pages: SerpApiPayload[] = [firstPayload];
+
+  if (pageCount > 1 && resultsFromPayload(firstPayload, true).length === SERP_PAGE_SIZE) {
+    const rest = await Promise.allSettled(
+      Array.from({ length: pageCount - 1 }, (_, index) => fetchPage(index + 1)),
+    );
+    for (const settled of rest) {
+      if (settled.status === 'fulfilled') {
+        pages.push(settled.value);
+      } else {
+        console.warn('[serpapi] a Google Maps result page failed', settled.reason);
+      }
+    }
+  }
+
+  const results: SerpApiLocalResult[] = [];
+  const seen = new Set<string>();
+
+  for (const [index, payload] of pages.entries()) {
+    const pageResults = resultsFromPayload(payload, index === 0);
+    if (pageResults.length === 0) break;
+    for (const result of pageResults) {
+      const key = resultKey(result);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push(result);
+      if (results.length >= requested) return results;
+    }
+    if (pageResults.length < SERP_PAGE_SIZE) break;
+  }
+
+  return results;
 }
 
 function safeWebUrl(value: unknown): string | undefined {

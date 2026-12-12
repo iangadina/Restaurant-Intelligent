@@ -4,7 +4,7 @@ import L from 'leaflet';
 import { ExternalLink, MapPin, Phone, Star } from 'lucide-react';
 import type { Lead, Restaurant } from '@/types';
 import { STATUS_META } from '@/lib/constants';
-import { formatNumber } from '@/lib/utils';
+import { formatNumber, cn } from '@/lib/utils';
 
 interface MapRestaurant {
   restaurant: Restaurant;
@@ -136,8 +136,15 @@ export function RestaurantMap({
                       {restaurant.category} · {restaurant.area}
                     </p>
                   </div>
-                  <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
-                    DEMO
+                  <span
+                    className={cn(
+                      'rounded-md px-1.5 py-0.5 text-[10px] font-bold',
+                      restaurant.isDemo
+                        ? 'bg-amber-50 text-amber-700'
+                        : 'bg-emerald-50 text-emerald-700',
+                    )}
+                  >
+                    {restaurant.isDemo ? 'DEMO' : 'LIVE'}
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-2 text-[10px] text-ink-500">

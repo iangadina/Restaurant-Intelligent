@@ -252,7 +252,7 @@ export function DashboardPage() {
                       {restaurant.name}
                     </p>
                     <span className="hidden rounded bg-ink-100 px-1 py-0.5 text-[8px] font-bold text-ink-400 sm:inline">
-                      DEMO
+                      {restaurant.isDemo ? 'DEMO' : 'LIVE'}
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-[10px] text-ink-400">

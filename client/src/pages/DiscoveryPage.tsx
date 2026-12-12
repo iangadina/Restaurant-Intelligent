@@ -394,7 +394,8 @@ export function DiscoveryPage() {
           {result && !loading ? (
             <>
               <span className="text-[10px] text-ink-400">
-                · {result.meta.provider === 'mock' ? 'simulated' : 'live'} · {result.meta.durationMs}ms
+                · {result.meta.provider === 'mock' ? 'simulated' : 'live'} ·{' '}
+                {result.meta.cached ? 'cached' : `${result.meta.durationMs}ms`}
               </span>
               {result.meta.isDemo ? (
                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">

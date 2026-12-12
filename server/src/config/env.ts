@@ -115,6 +115,10 @@ export const config = {
   // Google Places is unavailable.
   serpApiKey: (process.env.SERPAPI_API_KEY ?? '').trim(),
   serpApiTimeoutMs: numberFromEnv(process.env.SERPAPI_TIMEOUT_MS, 12_000),
+  serpApiMaxResults: Math.min(
+    100,
+    Math.max(20, numberFromEnv(process.env.SERPAPI_MAX_RESULTS, 100)),
+  ),
 
   // Public-web research for leads. Website fetches are server-side only.
   research: {

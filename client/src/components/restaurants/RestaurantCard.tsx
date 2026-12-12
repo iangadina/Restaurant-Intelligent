@@ -75,7 +75,7 @@ export function RestaurantCard({
           {restaurant.website ? 'Website' : 'No site'}
         </span>
         <span className="ml-auto rounded bg-white px-1.5 py-0.5 text-[9px] font-bold text-ink-400 ring-1 ring-ink-100">
-          DEMO
+          {restaurant.isDemo ? 'DEMO' : restaurant.source === 'serpapi' ? 'SERPAPI' : 'LIVE'}
         </span>
       </div>
 

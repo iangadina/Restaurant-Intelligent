@@ -124,7 +124,7 @@ export function LeadDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             <CategoryBadge category={lead.category} />
             <Badge tone="neutral">{lead.source}</Badge>
-            <Badge tone="brand">DEMO DATA</Badge>
+            {lead.source === 'Google Places (Demo)' ? <Badge tone="brand">DEMO DATA</Badge> : null}
           </div>
         }
         title={lead.name}

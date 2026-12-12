@@ -48,7 +48,7 @@ export function RestaurantDetailModal({
       open={open}
       onClose={onClose}
       title={restaurant.name}
-      description={`${restaurant.category} · ${restaurant.area}, ${restaurant.city} · DEMO DATA`}
+      description={`${restaurant.category} · ${restaurant.area}, ${restaurant.city}${restaurant.isDemo ? ' · DEMO DATA' : ''}`}
       size="lg"
       footer={
         <>

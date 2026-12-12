@@ -111,7 +111,7 @@ export function exportRestaurantsCsv(restaurants: AppData['restaurants']): void 
       restaurant.phone ?? '',
       restaurant.email ?? '',
       restaurant.website ?? '',
-      'DEMO DATA',
+      restaurant.isDemo ? 'DEMO DATA' : 'LIVE',
       formatDate(restaurant.discoveredAt),
     ]
       .map(csvEscape)

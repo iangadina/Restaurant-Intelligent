@@ -113,6 +113,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `GOOGLE_PLACES_API_KEY` | empty | Enables live Google Places discovery and place details through the API proxy |
 | `SERPAPI_API_KEY` | empty | Enables live Google Maps discovery and web research when Google Places is absent |
 | `SERPAPI_TIMEOUT_MS` | `12000` | SerpAPI request timeout |
+| `SERPAPI_MAX_RESULTS` | `100` | Google Maps venues per discovery (20–100, fetched in pages of 20) |
 | `PLACES_CACHE_TTL_MS` | `300000` | In-memory discovery cache lifetime |
 | `RESEARCH_CACHE_TTL_MS` | `86400000` | How long website research is cached (24 hours) |
 | `RESEARCH_TIMEOUT_MS` | `8000` | Per-page fetch timeout |
@@ -137,7 +138,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 >
 > **Live vs demo:** with either discovery key set, results come from the live provider and a provider failure is shown as an error — the server does not silently fall back to demo venues. Demo data is served only when no discovery key is configured. When both keys exist, Google Places is used first and SerpAPI is the fallback.
 >
-> SerpAPI calls count against your plan. Discovery is cached for five minutes and research for 24 hours to limit usage.
+> SerpAPI calls count against your plan. Google Maps returns 20 venues per page, so a discovery with `SERPAPI_MAX_RESULTS=100` uses up to five requests. Search results are cached in memory for five minutes and keyed by the venue query, so changing rating, phone or website filters reuses the cached page instead of calling SerpAPI again. Research is cached for 24 hours.
 
 ## Commands
 
@@ -334,7 +335,7 @@ MongoDB 4.4 binaries need OpenSSL 1.1 (`libssl1.1`), which newer distributions n
 - Use a real MongoDB deployment (Atlas or a managed cluster) and set `MONGODB_URI`, `CLIENT_ORIGIN` and `SERVE_CLIENT` accordingly.
 - Put the API behind HTTPS so the session cookie is sent with `Secure`.
 - Per-lead writes use optimistic concurrency and merge note/activity conflicts. Workspace settings remain last-write-wins, which is fine for a single owner; add versioning there if multiple sessions edit settings at the same time.
-- Set `GOOGLE_PLACES_API_KEY` for official place details, or `SERPAPI_API_KEY` for live Google Maps discovery plus web research. Discovery results are cached in memory for five minutes; research is cached for 24 hours.
+- Set `GOOGLE_PLACES_API_KEY` for official place details, or `SERPAPI_API_KEY` for live Google Maps discovery plus web research. Discovery fetches up to `SERPAPI_MAX_RESULTS` venues in pages of 20 and caches the result for five minutes; research is cached for 24 hours.
 - With either live discovery key set, upstream failures return an error instead of demo venues. This keeps the operator from mistaking fictional data for live results.
 - Web research reads public websites only, honours `robots.txt`, rejects private network addresses and caches results. Set `RESEARCH_RESPECT_ROBOTS=false` only if you understand the trade-off.
 - Configure the AI provider from Settings, or set `AI_PROVIDER`, `AI_MODEL` and `AI_API_KEY` on the server. Keep `AI_ENCRYPTION_KEY` (or `SESSION_SECRET`) stable, otherwise stored keys must be re-entered.

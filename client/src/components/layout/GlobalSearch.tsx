@@ -260,7 +260,7 @@ export function GlobalSearch({ open, onClose }: { open: boolean; onClose: () => 
               <kbd className="rounded border border-ink-200 bg-ink-50 px-1 py-0.5 font-semibold">esc</kbd> close
             </span>
           </span>
-          <span>DEMO DATA · synced</span>
+          <span>Workspace · synced</span>
         </div>
       </div>
     </Modal>
