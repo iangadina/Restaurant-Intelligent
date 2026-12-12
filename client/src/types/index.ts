@@ -60,7 +60,7 @@ export interface Restaurant {
   website?: string;
   priceLevel: 1 | 2 | 3 | 4;
   discoveredAt: string;
-  source: 'demo' | 'google';
+  source: 'demo' | 'google' | 'serpapi';
   isDemo: boolean;
   description?: string;
   /** Google Places place id for live venues. */
@@ -70,8 +70,14 @@ export interface Restaurant {
 export interface ResearchSource {
   title: string;
   url: string;
-  kind: 'website' | 'google-places';
+  kind: 'website' | 'google-places' | 'web-search';
   fetchedAt: string;
+}
+
+export interface ResearchWebHighlight {
+  title: string;
+  url: string;
+  text: string;
 }
 
 /** Public-web facts saved to a lead after the owner reviews them. */
@@ -87,6 +93,7 @@ export interface VenueResearch {
   bookingUrl?: string;
   socialLinks: string[];
   sources: ResearchSource[];
+  webHighlights: ResearchWebHighlight[];
   fetchedAt: string;
   placeId?: string;
   warnings: string[];
@@ -190,7 +197,7 @@ export interface DiscoveryFilters {
 export interface DiscoveryResult {
   restaurants: Restaurant[];
   meta: {
-    provider: 'mock' | 'google';
+    provider: 'mock' | 'google' | 'serpapi';
     query: string;
     city: string;
     durationMs: number;

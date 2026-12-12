@@ -177,6 +177,12 @@ export function DiscoveryPage() {
   const selected = displayed.find((restaurant) => restaurant.id === selectedId) ?? null;
   const mapCenter = filters.city === 'All' ? KENYA_CENTER : CITY_COORDS[filters.city];
   const isLive = result ? !result.meta.isDemo : Boolean(liveAvailable);
+  const liveProviderLabel =
+    result?.meta.provider === 'serpapi'
+      ? 'SerpAPI'
+      : result?.meta.provider === 'google'
+        ? 'Google Places'
+        : 'Live discovery';
   const activeFilterCount = [
     filters.city !== 'All',
     filters.category !== 'All',
@@ -263,12 +269,12 @@ export function DiscoveryPage() {
                 ? result.meta.note
                 : isLive
                   ? 'Results are proxied through your API server. API keys are never exposed in the browser.'
-                  : 'Fictional venues generated for this prototype. Set GOOGLE_PLACES_API_KEY on the API server for live results.'}
+                  : 'Fictional venues generated for this prototype. Set GOOGLE_PLACES_API_KEY or SERPAPI_API_KEY on the API server for live results.'}
             </p>
           </div>
         </div>
         <Badge tone={isLive ? 'success' : 'brand'} className="shrink-0">
-          {isLive ? 'Google Places' : 'Demo data'}
+          {isLive ? liveProviderLabel : 'Demo data'}
         </Badge>
       </div>
 
@@ -390,9 +396,11 @@ export function DiscoveryPage() {
               <span className="text-[10px] text-ink-400">
                 · {result.meta.provider === 'mock' ? 'simulated' : 'live'} · {result.meta.durationMs}ms
               </span>
-              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">
-                DEMO DATA
-              </span>
+              {result.meta.isDemo ? (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">
+                  DEMO DATA
+                </span>
+              ) : null}
             </>
           ) : null}
         </div>

@@ -1,7 +1,7 @@
 import type { DiscoveryFilters, DiscoveryResult, Restaurant } from '@/types';
 
 export interface RestaurantDiscoveryService {
-  readonly id: 'mock' | 'google';
+  readonly id: 'mock' | 'google' | 'serpapi';
   readonly label: string;
   search(filters: DiscoveryFilters): Promise<DiscoveryResult>;
 }

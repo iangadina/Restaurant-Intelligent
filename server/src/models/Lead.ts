@@ -68,8 +68,17 @@ const sourceSchema = new Schema(
   {
     title: { type: String, required: true },
     url: { type: String, required: true },
-    kind: { type: String, enum: ['website', 'google-places'], required: true },
+    kind: { type: String, enum: ['website', 'google-places', 'web-search'], required: true },
     fetchedAt: { type: String, required: true },
+  },
+  { _id: false, versionKey: false },
+);
+
+const webHighlightSchema = new Schema(
+  {
+    title: { type: String, required: true },
+    url: { type: String, required: true },
+    text: { type: String, required: true },
   },
   { _id: false, versionKey: false },
 );
@@ -87,6 +96,7 @@ const researchSchema = new Schema(
     bookingUrl: { type: String },
     socialLinks: { type: [String], default: [] },
     sources: { type: [sourceSchema], default: [] },
+    webHighlights: { type: [webHighlightSchema], default: [] },
     fetchedAt: { type: String, required: true },
     placeId: { type: String },
     warnings: { type: [String], default: [] },

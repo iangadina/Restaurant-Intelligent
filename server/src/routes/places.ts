@@ -3,7 +3,10 @@ import type { City, DiscoveryFilters, DiscoveryResult, Restaurant, RestaurantCat
 import { CITIES } from '../types';
 import { config } from '../config/env';
 import { sampleRestaurants } from '../data/restaurants';
+import { badGateway } from '../lib/errors';
+import { categoryFromText } from '../lib/restaurantMapping';
 import { asyncHandler } from '../lib/validate';
+import { mapSerpApiRestaurant, searchSerpApiLocal } from '../services/serpApiService';
 
 export const placesRouter = Router();
 
@@ -38,35 +41,9 @@ function toCity(value: string | undefined, fallback: City): City {
 }
 
 function mapCategory(place: GooglePlace): RestaurantCategory {
-  const text = `${place.primaryType ?? ''} ${place.primaryTypeDisplayName?.text ?? ''}`.toLowerCase();
-  if (text.includes('seafood')) return 'Seafood';
-  if (text.includes('steak')) return 'Steakhouse';
-  if (text.includes('pizza')) return 'Pizzeria';
-  if (text.includes('cafe') || text.includes('coffee') || text.includes('bakery')) return 'Cafe';
-  if (text.includes('fast_food') || text.includes('meal_takeaway') || text.includes('hamburger')) return 'Fast Food';
-  if (text.includes('lounge')) return 'Lounge';
-  if (text.includes('bistro')) return 'Bistro';
-  if (text.includes('bar') || text.includes('pub') || text.includes('night_club')) return 'Bar & Grill';
-  if (text.includes('grill') || text.includes('barbecue') || text.includes('bbq')) return 'Grill';
-  if (
-    text.includes('asian') ||
-    text.includes('sushi') ||
-    text.includes('chinese') ||
-    text.includes('japanese') ||
-    text.includes('thai') ||
-    text.includes('indian') ||
-    text.includes('korean')
-  ) {
-    return 'Asian Fusion';
-  }
-  if (text.includes('middle_eastern') || text.includes('lebanese') || text.includes('arab') || text.includes('turkish')) {
-    return 'Middle Eastern';
-  }
-  if (text.includes('swahili')) return 'Swahili';
-  if (text.includes('kenyan') || text.includes('african') || text.includes('ethiopian')) return 'Kenyan';
-  if (text.includes('family')) return 'Family';
-  if (text.includes('farm')) return 'Farm-to-table';
-  return 'Continental';
+  return categoryFromText(
+    `${place.primaryType ?? ''} ${place.primaryTypeDisplayName?.text ?? ''}`,
+  );
 }
 
 function mapPriceLevel(value: string | undefined): 1 | 2 | 3 | 4 {
@@ -203,6 +180,35 @@ async function searchGoogle(filters: DiscoveryFilters): Promise<DiscoveryResult>
   }
 }
 
+async function searchSerp(filters: DiscoveryFilters): Promise<DiscoveryResult> {
+  const started = Date.now();
+  const fallbackCity = toCity(filters.city === 'All' ? undefined : filters.city, 'Nairobi');
+  const results = await searchSerpApiLocal(normalizeQuery(filters), 20);
+
+  const restaurants = results
+    .map((result) => mapSerpApiRestaurant(result, fallbackCity))
+    .filter((restaurant): restaurant is Restaurant => Boolean(restaurant))
+    .filter((restaurant) => restaurant.rating >= (filters.minRating ?? 0))
+    .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
+    .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
+    .filter((restaurant) =>
+      filters.category && filters.category !== 'All' ? restaurant.category === filters.category : true,
+    )
+    .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
+
+  return {
+    restaurants,
+    meta: {
+      provider: 'serpapi',
+      query: filters.query ?? '',
+      city: filters.city ?? 'All',
+      durationMs: Date.now() - started,
+      isDemo: false,
+      note: 'Live SerpAPI Google Maps results proxied through the API server.',
+    },
+  };
+}
+
 function matchesQuery(restaurant: Restaurant, query: string): boolean {
   if (!query.trim()) return true;
   const haystack = [
@@ -246,15 +252,22 @@ function searchMock(filters: DiscoveryFilters, note?: string): DiscoveryResult {
       isDemo: true,
       note:
         note ??
-        'DEMO DATA — fictional Kenyan venues generated for this prototype. Set GOOGLE_PLACES_API_KEY for live results.',
+        'DEMO DATA — fictional Kenyan venues generated for this prototype. Set GOOGLE_PLACES_API_KEY or SERPAPI_API_KEY for live results.',
     },
   };
 }
 
 placesRouter.get('/status', (_req, res) => {
+  const provider = config.googlePlacesApiKey
+    ? 'google'
+    : config.serpApiKey
+      ? 'serpapi'
+      : 'mock';
   res.json({
-    live: Boolean(config.googlePlacesApiKey),
-    provider: config.googlePlacesApiKey ? 'google' : 'mock',
+    live: provider !== 'mock',
+    provider,
+    googlePlaces: Boolean(config.googlePlacesApiKey),
+    serpApi: Boolean(config.serpApiKey),
   });
 });
 
@@ -282,9 +295,27 @@ placesRouter.post(
     if (config.googlePlacesApiKey) {
       try {
         result = await searchGoogle(filters);
+      } catch (googleError) {
+        console.warn('[places] Google Places search failed', googleError);
+        if (!config.serpApiKey) {
+          throw badGateway(
+            'Live Google Places discovery is temporarily unavailable. Check the API key or try again shortly.',
+          );
+        }
+        try {
+          result = await searchSerp(filters);
+          result.meta.note = 'Google Places was unavailable; showing live SerpAPI results.';
+        } catch (serpError) {
+          console.warn('[places] SerpAPI fallback failed', serpError);
+          throw badGateway('Live discovery is temporarily unavailable. Try again shortly.');
+        }
+      }
+    } else if (config.serpApiKey) {
+      try {
+        result = await searchSerp(filters);
       } catch (error) {
-        console.warn('[places] live search failed, serving demo data', error);
-        result = searchMock(filters, 'Live Google Places request failed; showing demo data instead.');
+        console.warn('[places] SerpAPI search failed', error);
+        throw badGateway('Live SerpAPI discovery is temporarily unavailable. Try again shortly.');
       }
     } else {
       result = searchMock(filters);

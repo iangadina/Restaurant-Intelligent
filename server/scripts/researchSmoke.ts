@@ -28,6 +28,7 @@ async function json<T>(path: string, init?: RequestInit): Promise<{ status: numb
 async function main(): Promise<void> {
   // Keep the run deterministic and offline.
   process.env.GOOGLE_PLACES_API_KEY = '';
+  process.env.SERPAPI_API_KEY = '';
   process.env.AUTH_PASSWORD = '';
   process.env.AUTH_DISABLED = 'true';
 

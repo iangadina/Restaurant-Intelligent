@@ -109,6 +109,10 @@ export const config = {
   // Live discovery. Without a key the server falls back to bundled demo venues.
   googlePlacesApiKey: (process.env.GOOGLE_PLACES_API_KEY ?? '').trim(),
   placesCacheTtlMs: numberFromEnv(process.env.PLACES_CACHE_TTL_MS, 5 * 60 * 1000),
+  // SerpAPI provides live Google Maps discovery and general web search when
+  // Google Places is unavailable.
+  serpApiKey: (process.env.SERPAPI_API_KEY ?? '').trim(),
+  serpApiTimeoutMs: numberFromEnv(process.env.SERPAPI_TIMEOUT_MS, 12_000),
 
   // Public-web research for leads. Website fetches are server-side only.
   research: {

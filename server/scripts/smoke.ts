@@ -2,6 +2,7 @@
  * End-to-end API smoke test against an ephemeral MongoDB instance.
  * Run with: npx tsx scripts/smoke.ts
  */
+import './testEnv';
 import assert from 'node:assert/strict';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import type { AddressInfo } from 'node:net';

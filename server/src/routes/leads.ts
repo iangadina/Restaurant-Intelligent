@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { ActivityType, Lead, LeadActivity, LeadNote, LeadStatus, ResearchSource, ScoringWeights, VenueResearch } from '../types';
+import type { ActivityType, Lead, LeadActivity, LeadNote, LeadStatus, ResearchSource, ResearchWebHighlight, ScoringWeights, VenueResearch } from '../types';
 import { LeadModel } from '../models/Lead';
 import { RestaurantModel } from '../models/Restaurant';
 import {
@@ -153,7 +153,12 @@ function sanitizeResearch(value: unknown): VenueResearch | undefined {
         const source = item as Record<string, unknown>;
         const url = webUrl(source.url);
         if (!url) return [];
-        const kind = source.kind === 'google-places' ? 'google-places' : 'website';
+        const kind =
+          source.kind === 'google-places'
+            ? 'google-places'
+            : source.kind === 'web-search'
+              ? 'web-search'
+              : 'website';
         return [{
           title: optionalString(source.title, { max: 200 }) ?? new URL(url).hostname,
           url,
@@ -165,6 +170,23 @@ function sanitizeResearch(value: unknown): VenueResearch | undefined {
 
   const summary = optionalString(raw.summary, { max: 1200 }) ?? '';
   if (!summary && sources.length === 0) return undefined;
+
+  const webHighlights: ResearchWebHighlight[] = Array.isArray(raw.webHighlights)
+    ? raw.webHighlights.slice(0, 5).flatMap((item) => {
+        if (!item || typeof item !== 'object') return [];
+        const highlight = item as Record<string, unknown>;
+        const url = webUrl(highlight.url);
+        const text = optionalString(highlight.text, { max: 400 });
+        if (!url || !text) return [];
+        return [
+          {
+            title: optionalString(highlight.title, { max: 200 }) ?? new URL(url).hostname,
+            url,
+            text,
+          },
+        ];
+      })
+    : [];
 
   return {
     summary,
@@ -178,6 +200,7 @@ function sanitizeResearch(value: unknown): VenueResearch | undefined {
     bookingUrl: webUrl(raw.bookingUrl),
     socialLinks: stringArray(raw.socialLinks, 8, 400).filter((url) => Boolean(webUrl(url))),
     sources,
+    webHighlights,
     fetchedAt: optionalString(raw.fetchedAt, { max: 60 }) ?? new Date().toISOString(),
     placeId: optionalString(raw.placeId, { max: 200 }),
     warnings: stringArray(raw.warnings, 8, 300),

@@ -17,7 +17,7 @@ const restaurantSchema = new Schema(
     website: { type: String },
     priceLevel: { type: Number, enum: [1, 2, 3, 4], required: true },
     discoveredAt: { type: String, required: true },
-    source: { type: String, enum: ['demo', 'google'], required: true, default: 'demo' },
+    source: { type: String, enum: ['demo', 'google', 'serpapi'], required: true, default: 'demo' },
     isDemo: { type: Boolean, default: true },
     description: { type: String },
     placeId: { type: String, index: true },

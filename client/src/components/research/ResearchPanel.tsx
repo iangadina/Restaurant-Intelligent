@@ -11,6 +11,7 @@ import {
   Phone,
   RefreshCw,
   Save,
+  Search,
   Sparkles,
   Star,
   UtensilsCrossed,
@@ -287,6 +288,31 @@ export function ResearchPanel({ lead }: { lead: Lead }) {
               </div>
             ) : null}
 
+            {draft.webHighlights?.length > 0 ? (
+              <div>
+                <p className="mb-1.5 flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-ink-400">
+                  <Search className="h-3 w-3" /> From the web
+                </p>
+                <div className="space-y-1.5">
+                  {draft.webHighlights.map((highlight) => (
+                    <a
+                      key={`${highlight.url}-${highlight.text.slice(0, 24)}`}
+                      href={highlight.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block rounded-lg border border-sky-100 bg-sky-50/50 px-2.5 py-1.5 transition hover:border-sky-200"
+                    >
+                      <p className="text-[10px] font-semibold text-sky-800">{highlight.title}</p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-ink-600">
+                        {highlight.text}
+                      </p>
+                      <p className="mt-0.5 text-[9px] text-ink-400">{hostOf(highlight.url)}</p>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             <div>
               <p className="mb-1.5 text-[9px] font-bold uppercase tracking-widest text-ink-400">
                 Sources
@@ -305,6 +331,8 @@ export function ResearchPanel({ lead }: { lead: Lead }) {
                     >
                       {source.kind === 'google-places' ? (
                         <Star className="h-3 w-3 shrink-0 text-amber-500" />
+                      ) : source.kind === 'web-search' ? (
+                        <Search className="h-3 w-3 shrink-0 text-sky-500" />
                       ) : (
                         <Globe className="h-3 w-3 shrink-0 text-ink-400" />
                       )}

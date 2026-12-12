@@ -1,7 +1,17 @@
 import dns from 'node:dns/promises';
+import { setDefaultResultOrder } from 'node:dns';
 import net from 'node:net';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { config } from '../config/env';
-import type { ResearchSource, VenueResearch } from '../types';
+import type { ResearchSource, ResearchWebHighlight, VenueResearch } from '../types';
+import { pickOfficialWebsite, searchSerpApiWeb, type SerpApiWebResult } from './serpApiService';
+
+// Prefer IPv4 for outbound page fetches. Some hosts publish a NAT64 address
+// that Node's auto family selection waits on even when IPv4 works.
+setDefaultResultOrder('ipv4first');
+
+/** Page fetches are pinned to IPv4 to avoid NAT64/dual-stack stalls. */
+const pageAgent = new Agent({ connect: { family: 4 } as never });
 
 /**
  * Public-web research for a venue.
@@ -298,6 +308,16 @@ function unique(values: string[]): string[] {
   return result;
 }
 
+function uniqueBy<T>(values: T[], keyOf: (value: T) => string): T[] {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const key = keyOf(value);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function firstSentences(text: string, count: number, maxLength: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return '';
@@ -329,7 +349,9 @@ interface FetchTextResult {
   status: number;
 }
 
-async function readLimited(response: Response, maxBytes: number): Promise<string> {
+type PageResponse = Awaited<ReturnType<typeof undiciFetch>>;
+
+async function readLimited(response: PageResponse, maxBytes: number): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return '';
   const chunks: Uint8Array[] = [];
@@ -360,9 +382,10 @@ async function fetchTextWithRedirects(
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
 
     try {
-      const response = await fetch(url, {
+      const response = await undiciFetch(url, {
         redirect: 'manual',
         signal: controller.signal,
+        dispatcher: pageAgent,
         headers: {
           'User-Agent': USER_AGENT,
           Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1',
@@ -950,6 +973,7 @@ export async function researchVenue(input: ResearchInput): Promise<VenueResearch
   const sources: ResearchSource[] = [];
   const now = new Date().toISOString();
   let details: GooglePlaceDetails | null = null;
+  let webResults: SerpApiWebResult[] = [];
 
   if (config.googlePlacesApiKey) {
     if (!placeId) {
@@ -977,7 +1001,30 @@ export async function researchVenue(input: ResearchInput): Promise<VenueResearch
       }
     }
   } else {
-    warnings.push('Live Google Places is not configured, so only the website was checked.');
+    warnings.push(
+      'Live Google Places is not configured; venue details come from its website and public web search.',
+    );
+  }
+
+  if (config.serpApiKey) {
+    try {
+      const query = [name, input.area, input.city, 'Kenya restaurant official website']
+        .filter(Boolean)
+        .join(' ');
+      webResults = await searchSerpApiWeb(query, 8);
+      if (!website) website = pickOfficialWebsite(webResults, name);
+
+      for (const result of webResults.slice(0, 3)) {
+        sources.push({
+          title: result.title,
+          url: result.url,
+          kind: 'web-search',
+          fetchedAt: now,
+        });
+      }
+    } catch (error) {
+      warnings.push(`Web search could not be completed: ${errorMessage(error, 'unknown error')}.`);
+    }
   }
 
   let site: CrawledSite | null = null;
@@ -997,18 +1044,33 @@ export async function researchVenue(input: ResearchInput): Promise<VenueResearch
     }
   }
 
-  if (!website && !details) {
-    warnings.push('No public website or Google place was found for this venue.');
+  if (!website && !details && webResults.length === 0) {
+    warnings.push('No public website, Google place or web result was found for this venue.');
   }
 
+  const webSummary = firstSentences(webResults[0]?.snippet ?? '', 2, 600);
   const summary =
     details?.editorialSummary?.text?.trim() ||
     site?.summary ||
+    webSummary ||
     (details
       ? `${details.displayName?.text ?? name} is listed on Google Places${
           details.formattedAddress ? ` at ${details.formattedAddress}` : ''
         }.`
       : 'No public summary was found for this venue.');
+
+  const webHighlights: ResearchWebHighlight[] = uniqueBy(
+    webResults
+      .filter((result) => result.snippet.length >= 40)
+      .map((result) => ({
+        title: result.title,
+        url: result.url,
+        text: result.snippet,
+      })),
+    (item) => item.url,
+  ).slice(0, 3);
+
+  const dedupedSources = uniqueBy(sources, (source) => source.url).slice(0, 10);
 
   const reviewHighlights =
     details?.reviews
@@ -1032,7 +1094,8 @@ export async function researchVenue(input: ResearchInput): Promise<VenueResearch
     website: site?.finalUrl ?? website ?? details?.websiteUri,
     bookingUrl: site?.bookingUrl,
     socialLinks: site?.socialLinks ?? [],
-    sources,
+    sources: dedupedSources,
+    webHighlights,
     fetchedAt: now,
     placeId,
     warnings,

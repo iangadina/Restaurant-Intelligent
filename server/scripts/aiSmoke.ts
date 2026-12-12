@@ -29,6 +29,8 @@ async function main(): Promise<void> {
   process.env.AI_PROVIDER = 'mock';
   process.env.AI_MODEL = 'mock-copilot';
   process.env.AI_API_KEY = '';
+  process.env.GOOGLE_PLACES_API_KEY = '';
+  process.env.SERPAPI_API_KEY = '';
   process.env.AUTH_PASSWORD = '';
   process.env.AUTH_DISABLED = 'true';
 
