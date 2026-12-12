@@ -278,6 +278,40 @@ export function DiscoveryPage() {
         </Badge>
       </div>
 
+      {result && !loading && !result.meta.isDemo && typeof result.meta.newCount === 'number' ? (
+        <div
+          className={cn(
+            'flex items-start gap-2.5 rounded-xl border px-4 py-2.5 text-[11px]',
+            result.meta.newCount > 0
+              ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800'
+              : 'border-ink-200 bg-ink-50/60 text-ink-600',
+          )}
+        >
+          <Check
+            className={cn(
+              'mt-0.5 h-3.5 w-3.5 shrink-0',
+              result.meta.newCount > 0 ? 'text-emerald-600' : 'text-ink-400',
+            )}
+          />
+          <p>
+            {result.meta.newCount > 0 ? (
+              <>
+                <span className="font-semibold">
+                  {result.meta.newCount} new venue{result.meta.newCount === 1 ? '' : 's'}
+                </span>{' '}
+                stored from this search. {formatNumber(result.meta.existingCount ?? 0)} were already known.
+              </>
+            ) : (
+              <>
+                <span className="font-semibold">No new venues.</span> All{' '}
+                {formatNumber(result.meta.existingCount ?? 0)} results are already stored from earlier
+                searches.
+              </>
+            )}
+          </p>
+        </div>
+      ) : null}
+
       <Card className="p-4 sm:p-5">
         <form
           onSubmit={(event) => {
@@ -394,8 +428,7 @@ export function DiscoveryPage() {
           {result && !loading ? (
             <>
               <span className="text-[10px] text-ink-400">
-                · {result.meta.provider === 'mock' ? 'simulated' : 'live'} ·{' '}
-                {result.meta.cached ? 'cached' : `${result.meta.durationMs}ms`}
+                · {result.meta.provider === 'mock' ? 'simulated' : 'live'} · {result.meta.durationMs}ms
               </span>
               {result.meta.isDemo ? (
                 <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">

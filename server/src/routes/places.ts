@@ -7,6 +7,7 @@ import { badGateway } from '../lib/errors';
 import { categoryFromText } from '../lib/restaurantMapping';
 import { asyncHandler } from '../lib/validate';
 import { mapSerpApiRestaurant, searchSerpApiLocal } from '../services/serpApiService';
+import { storeDiscoveredRestaurants, type DiscoveryPersistence } from '../services/discoveryStore';
 
 export const placesRouter = Router();
 
@@ -27,24 +28,25 @@ interface GooglePlace {
   addressComponents?: Array<{ longText?: string; shortText?: string; types?: string[] }>;
 }
 
-interface CachedSearch {
-  at: number;
+interface LiveSearchPayload {
   restaurants: Restaurant[];
   provider: 'google' | 'serpapi';
   note: string;
   durationMs: number;
 }
 
-const cache = new Map<string, CachedSearch>();
-const inflight = new Map<string, Promise<CachedSearch>>();
-const MAX_CACHE_ENTRIES = 200;
+interface LiveSearch extends LiveSearchPayload {
+  persistence: DiscoveryPersistence;
+}
+
+const inflight = new Map<string, Promise<LiveSearch>>();
 
 /**
- * Cache key covers only what changes the upstream query. Rating, phone and
- * website filters are applied after lookup, so tweaking them never spends
- * another SerpAPI request.
+ * Search identity covers only what changes the upstream query. Rating, phone
+ * and website filters are applied after storage, so changing them never spends
+ * another SerpAPI request or changes which venues are stored.
  */
-function discoveryCacheKey(filters: DiscoveryFilters): string {
+function discoverySearchKey(filters: DiscoveryFilters): string {
   return JSON.stringify({
     query: normalizeQuery(filters),
     city: filters.city ?? 'All',
@@ -138,7 +140,7 @@ function toRestaurant(place: GooglePlace, fallbackCity: City): Restaurant | null
   };
 }
 
-async function searchGoogle(filters: DiscoveryFilters): Promise<Omit<CachedSearch, 'at'>> {
+async function searchGoogle(filters: DiscoveryFilters): Promise<LiveSearchPayload> {
   const started = Date.now();
   const fallbackCity = toCity(filters.city === 'All' ? undefined : filters.city, 'Nairobi');
   const controller = new AbortController();
@@ -197,7 +199,7 @@ async function searchGoogle(filters: DiscoveryFilters): Promise<Omit<CachedSearc
   }
 }
 
-async function searchSerp(filters: DiscoveryFilters): Promise<Omit<CachedSearch, 'at'>> {
+async function searchSerp(filters: DiscoveryFilters): Promise<LiveSearchPayload> {
   const started = Date.now();
   const fallbackCity = toCity(filters.city === 'All' ? undefined : filters.city, 'Nairobi');
   const results = await searchSerpApiLocal(normalizeQuery(filters), config.serpApiMaxResults);
@@ -263,6 +265,42 @@ function searchMock(filters: DiscoveryFilters, note?: string): DiscoveryResult {
   };
 }
 
+async function runLiveSearch(filters: DiscoveryFilters): Promise<LiveSearch> {
+  let payload: LiveSearchPayload;
+
+  if (config.googlePlacesApiKey) {
+    try {
+      payload = await searchGoogle(filters);
+    } catch (googleError) {
+      console.warn('[places] Google Places search failed', googleError);
+      if (!config.serpApiKey) {
+        throw badGateway(
+          'Live Google Places discovery is temporarily unavailable. Check the API key or try again shortly.',
+        );
+      }
+      try {
+        payload = {
+          ...(await searchSerp(filters)),
+          note: 'Google Places was unavailable; showing live SerpAPI results.',
+        };
+      } catch (serpError) {
+        console.warn('[places] SerpAPI fallback failed', serpError);
+        throw badGateway('Live discovery is temporarily unavailable. Try again shortly.');
+      }
+    }
+  } else {
+    try {
+      payload = await searchSerp(filters);
+    } catch (error) {
+      console.warn('[places] SerpAPI search failed', error);
+      throw badGateway('Live SerpAPI discovery is temporarily unavailable. Try again shortly.');
+    }
+  }
+
+  const persistence = await storeDiscoveredRestaurants(payload.restaurants);
+  return { ...payload, persistence };
+}
+
 placesRouter.get('/status', (_req, res) => {
   const provider = config.googlePlacesApiKey
     ? 'google'
@@ -290,7 +328,7 @@ placesRouter.post(
       hasWebsite: Boolean(body.hasWebsite),
     };
 
-    const cacheKey = discoveryCacheKey(filters);
+    const searchKey = discoverySearchKey(filters);
     const started = Date.now();
 
     if (!config.googlePlacesApiKey && !config.serpApiKey) {
@@ -298,73 +336,27 @@ placesRouter.post(
       return;
     }
 
-    let base = cache.get(cacheKey);
-    let cached = Boolean(base && Date.now() - base.at < config.placesCacheTtlMs);
-    if (!cached) base = undefined;
-
-    if (!base) {
-      const pending = inflight.get(cacheKey);
-      if (pending) {
-        // Collapse concurrent identical searches into one upstream request.
-        base = await pending;
-        cached = true;
-      } else {
-        const task = (async (): Promise<CachedSearch> => {
-          if (config.googlePlacesApiKey) {
-            try {
-              return { at: Date.now(), ...(await searchGoogle(filters)) };
-            } catch (googleError) {
-              console.warn('[places] Google Places search failed', googleError);
-              if (!config.serpApiKey) {
-                throw badGateway(
-                  'Live Google Places discovery is temporarily unavailable. Check the API key or try again shortly.',
-                );
-              }
-              try {
-                return {
-                  at: Date.now(),
-                  ...(await searchSerp(filters)),
-                  note: 'Google Places was unavailable; showing live SerpAPI results.',
-                };
-              } catch (serpError) {
-                console.warn('[places] SerpAPI fallback failed', serpError);
-                throw badGateway('Live discovery is temporarily unavailable. Try again shortly.');
-              }
-            }
-          }
-
-          try {
-            return { at: Date.now(), ...(await searchSerp(filters)) };
-          } catch (error) {
-            console.warn('[places] SerpAPI search failed', error);
-            throw badGateway('Live SerpAPI discovery is temporarily unavailable. Try again shortly.');
-          }
-        })();
-
-        inflight.set(cacheKey, task);
-        try {
-          base = await task;
-          if (cache.size >= MAX_CACHE_ENTRIES) {
-            const oldest = cache.keys().next().value;
-            if (oldest) cache.delete(oldest);
-          }
-          cache.set(cacheKey, base);
-        } finally {
-          inflight.delete(cacheKey);
-        }
-      }
+    let task = inflight.get(searchKey);
+    if (!task) {
+      task = runLiveSearch(filters);
+      inflight.set(searchKey, task);
+      const clear = () => inflight.delete(searchKey);
+      task.then(clear, clear);
     }
+    const live = await task;
 
     const result: DiscoveryResult = {
-      restaurants: applyFilters(base.restaurants, filters),
+      restaurants: applyFilters(live.restaurants, filters),
       meta: {
-        provider: base.provider,
+        provider: live.provider,
         query: filters.query ?? '',
         city: filters.city ?? 'All',
-        durationMs: cached ? 0 : Date.now() - started,
+        durationMs: Date.now() - started,
         isDemo: false,
-        cached,
-        note: cached ? `${base.note} Served from the in-memory search cache.` : base.note,
+        newCount: live.persistence.newCount,
+        existingCount: live.persistence.existingCount,
+        checkedAt: live.persistence.checkedAt,
+        note: live.note,
       },
     };
 

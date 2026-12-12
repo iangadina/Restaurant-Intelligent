@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { connectDatabase, disconnectDatabase } from '../src/lib/db';
 import { seedDatabase } from '../src/data/seed';
 import { createApp } from '../src/app';
+import type { Restaurant } from '../src/types';
 
 const results: string[] = [];
 
@@ -297,6 +298,34 @@ async function main(): Promise<void> {
   assert.equal(synced.status, 200);
   assert.equal(synced.body.data.leads.length, 32);
   ok('PUT /api/workspace restores a full snapshot');
+
+  const { storeDiscoveredRestaurants } = await import('../src/services/discoveryStore');
+  const storedSeed = workspace.body.restaurants[0] as Restaurant;
+  const storedFixtures: Restaurant[] = [
+    {
+      ...storedSeed,
+      id: 'test-stored-venue-1',
+      name: 'Storage Test Kitchen',
+      source: 'serpapi',
+      isDemo: false,
+      placeId: 'test-place-1',
+    },
+    {
+      ...storedSeed,
+      id: 'test-stored-venue-2',
+      name: 'Storage Test Cafe',
+      source: 'serpapi',
+      isDemo: false,
+      placeId: 'test-place-2',
+    },
+  ];
+  const firstStore = await storeDiscoveredRestaurants(storedFixtures);
+  assert.equal(firstStore.newCount, 2);
+  assert.equal(firstStore.existingCount, 0);
+  const secondStore = await storeDiscoveredRestaurants(storedFixtures);
+  assert.equal(secondStore.newCount, 0);
+  assert.equal(secondStore.existingCount, 2);
+  ok('Discovery storage reports new venues once, then existing');
 
   const reset = await json<{ data: { leads: unknown[]; restaurants: unknown[] } }>(
     '/api/workspace/reset',

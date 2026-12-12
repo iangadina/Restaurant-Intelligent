@@ -67,6 +67,10 @@ export interface Restaurant {
   description?: string;
   /** Google Places place id for live venues. */
   placeId?: string;
+  /** Last time a live discovery search returned this venue. */
+  lastSeenAt?: string;
+  /** How many live searches have returned this venue. */
+  seenCount?: number;
 }
 
 export interface ResearchSource {
@@ -204,7 +208,9 @@ export interface DiscoveryResult {
     city: string;
     durationMs: number;
     isDemo: boolean;
-    cached?: boolean;
+    newCount?: number;
+    existingCount?: number;
+    checkedAt?: string;
     note: string;
   };
 }

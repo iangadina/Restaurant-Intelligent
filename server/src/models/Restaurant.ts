@@ -21,6 +21,8 @@ const restaurantSchema = new Schema(
     isDemo: { type: Boolean, default: true },
     description: { type: String },
     placeId: { type: String, index: true },
+    lastSeenAt: { type: String },
+    seenCount: { type: Number, default: 0 },
   },
   { timestamps: true, versionKey: false },
 );
