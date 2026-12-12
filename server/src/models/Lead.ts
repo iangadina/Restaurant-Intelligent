@@ -36,6 +36,8 @@ export const LEAD_STATUSES = [
 
 export const LEAD_SOURCES = [
   'Google Places (Demo)',
+  'Google Places',
+  'SerpAPI',
   'Referral',
   'Field Visit',
   'Website',

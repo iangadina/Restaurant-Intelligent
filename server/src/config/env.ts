@@ -87,7 +87,9 @@ export const config = {
   port: numberFromEnv(process.env.PORT, 4000),
   mongoUri: process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/restaurant-intelligence',
   clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
-  seedOnStart: boolFromEnv(process.env.SEED_ON_START, true),
+  // Demo fixtures are opt-in. A live workspace starts empty and is filled from
+  // discovery so fictional venues never masquerade as real leads.
+  seedDemoData: boolFromEnv(process.env.SEED_DEMO_DATA, false),
   serveClient: boolFromEnv(
     process.env.SERVE_CLIENT,
     nodeEnv === 'production',

@@ -1,10 +1,8 @@
 import type { AppData } from '@/types';
-import { sampleRestaurants } from '@/data/restaurants';
-import { createSeedLeads } from '@/data/leads';
 import { defaultSettings } from '@/data/settings';
 
 const STORAGE_KEY = 'restaurant-intelligence:data:v2';
-const DATA_VERSION = 2;
+const DATA_VERSION = 3;
 
 interface StoredEnvelope {
   version: number;
@@ -12,10 +10,15 @@ interface StoredEnvelope {
   data: AppData;
 }
 
+/**
+ * Instant-render fallback before the API responds. A fresh workspace is empty:
+ * real venues arrive from live discovery, and demo fixtures are opt-in on the
+ * server via SEED_DEMO_DATA.
+ */
 export function createInitialData(): AppData {
   return {
-    restaurants: sampleRestaurants,
-    leads: createSeedLeads(),
+    restaurants: [],
+    leads: [],
     settings: defaultSettings,
   };
 }
@@ -55,7 +58,7 @@ export function loadAppData(): AppData | null {
       },
     });
   } catch (error) {
-    console.warn('Could not read saved workspace, starting from demo data.', error);
+    console.warn('Could not read saved workspace, starting with an empty workspace.', error);
     return null;
   }
 }

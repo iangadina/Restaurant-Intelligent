@@ -267,7 +267,7 @@ export function SettingsPage() {
   const handleReset = () => {
     resetWorkspace();
     setResetOpen(false);
-    toast.success('Demo workspace restored', 'Sample restaurants, leads and settings were reloaded.');
+    toast.success('Workspace cleared', 'All leads and venues were deleted. Your settings were kept.');
     navigate('/');
   };
 
@@ -275,7 +275,7 @@ export function SettingsPage() {
     <div className="page-enter space-y-5">
       <PageHeader
         title="Settings"
-        subtitle="Manage your profile, business, lead scoring, AI copilot and demo data."
+        subtitle="Manage your profile, business, lead scoring, AI copilot and workspace."
       />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[220px_1fr]">
@@ -799,13 +799,13 @@ export function SettingsPage() {
                       type="button"
                       onClick={() => {
                         exportRestaurantsCsv(restaurants);
-                        toast.success('Restaurants exported', `${restaurants.length} demo venues downloaded.`);
+                        toast.success('Restaurants exported', `${restaurants.length} venues downloaded.`);
                       }}
                       className="flex flex-col items-start gap-2 rounded-xl border border-ink-100 p-3 text-left transition hover:border-brand-200 hover:bg-brand-50/40"
                     >
                       <Database className="h-4 w-4 text-sky-600" />
                       <span className="text-[11px] font-semibold text-ink-800">Restaurants CSV</span>
-                      <span className="text-[9px] text-ink-400">{restaurants.length} demo venues</span>
+                      <span className="text-[9px] text-ink-400">{restaurants.length} venues</span>
                     </button>
                     <button
                       type="button"
@@ -841,16 +841,16 @@ export function SettingsPage() {
 
               <Card className="border-rose-200">
                 <CardHeader
-                  title="Danger zone"
-                  subtitle="Restore the original demo workspace. All your changes will be lost."
+                  title="Clear workspace"
+                  subtitle="Delete every lead and saved venue. Your settings are kept."
                   icon={<ShieldAlert className="h-4 w-4" />}
                 />
                 <CardBody className="pt-4">
                   <div className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <p className="text-xs font-semibold text-rose-800">Reset demo workspace</p>
+                      <p className="text-xs font-semibold text-rose-800">Clear all workspace data</p>
                       <p className="text-[10px] text-rose-600/80">
-                        Reloads the {formatNumber(40)} sample restaurants, seeded leads and default settings.
+                        Permanently deletes {formatNumber(leads.length)} leads and {formatNumber(restaurants.length)} saved venues.
                       </p>
                     </div>
                     <Button
@@ -859,7 +859,7 @@ export function SettingsPage() {
                       icon={<RotateCcw className="h-3.5 w-3.5" />}
                       onClick={() => setResetOpen(true)}
                     >
-                      Reset demo data
+                      Clear workspace
                     </Button>
                   </div>
                 </CardBody>
@@ -873,9 +873,9 @@ export function SettingsPage() {
         open={resetOpen}
         onClose={() => setResetOpen(false)}
         onConfirm={handleReset}
-        title="Reset demo workspace?"
-        description="This will delete every change you have made and restore the original sample restaurants, leads and settings. This cannot be undone."
-        confirmLabel="Reset workspace"
+        title="Clear the workspace?"
+        description="This permanently deletes every lead and every saved venue. Your profile, scoring and AI settings are kept. This cannot be undone."
+        confirmLabel="Clear workspace"
       />
     </div>
   );

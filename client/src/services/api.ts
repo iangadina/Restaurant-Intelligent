@@ -80,7 +80,7 @@ export async function fetchWorkspaceFromApi(): Promise<AppData | null> {
     return data;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return null;
-    console.info('[api] workspace unavailable, using local demo data.', error);
+    console.info('[api] workspace unavailable, using the local workspace snapshot.', error);
     return null;
   }
 }

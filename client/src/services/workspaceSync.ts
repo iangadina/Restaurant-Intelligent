@@ -240,7 +240,8 @@ async function waitForIdle(maxMs = 5_000): Promise<void> {
   }
 }
 
-/** Restores the demo workspace on the server and adopts it as the baseline. */export async function resetRemoteWorkspace(): Promise<AppData | null> {
+/** Clears the workspace on the server and adopts the empty result as the baseline. */
+export async function resetRemoteWorkspace(): Promise<AppData | null> {
   generation += 1;
   suspended = true;
   clearRetry();
@@ -252,7 +253,7 @@ async function waitForIdle(maxMs = 5_000): Promise<void> {
     initWorkspaceSync(result.data);
     return result.data;
   } catch (error) {
-    console.info('[sync] remote reset failed; continuing with local demo data.', error);
+    console.info('[sync] remote reset failed; continuing with local workspace data.', error);
     return null;
   } finally {
     suspended = false;

@@ -6,7 +6,7 @@ import { SettingsModel } from '../models/Settings';
 import { asyncHandler } from '../lib/validate';
 import { toWorkspace } from '../lib/serialize';
 import { getSettingsDoc } from '../services/settingsService';
-import { seedDatabase } from '../data/seed';
+import { resetDatabase } from '../data/seed';
 import { badRequest } from '../lib/errors';
 
 export const workspaceRouter = Router();
@@ -73,8 +73,8 @@ workspaceRouter.put(
 workspaceRouter.post(
   '/reset',
   asyncHandler(async (_req, res) => {
-    await seedDatabase(true);
+    await resetDatabase();
     const data = await loadWorkspace();
-    res.json({ data, message: 'Demo workspace restored' });
+    res.json({ data, message: 'Workspace cleared' });
   }),
 );

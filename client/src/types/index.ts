@@ -11,6 +11,8 @@ export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
 export const LEAD_SOURCES = [
   'Google Places (Demo)',
+  'Google Places',
+  'SerpAPI',
   'Referral',
   'Field Visit',
   'Website',

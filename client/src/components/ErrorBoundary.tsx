@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
             <h1 className="mt-4 font-display text-xl font-extrabold text-ink-950">Something went wrong</h1>
             <p className="mt-1 text-sm leading-relaxed text-ink-500">
-              The workspace hit an unexpected error. Your saved demo data is safe in LocalStorage and on the demo API.
+              The workspace hit an unexpected error. Your saved data is safe in LocalStorage and on the API server.
             </p>
             {this.state.message ? (
               <p className="mt-3 rounded-xl bg-ink-50 px-3 py-2 text-left text-[10px] font-mono text-ink-500">

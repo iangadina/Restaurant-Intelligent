@@ -88,18 +88,22 @@ export function DashboardPage() {
           </span>
           <div>
             <p className="text-xs font-semibold text-ink-900">
-              Demo workspace · {restaurants.length} fictional Kenyan restaurants
+              {restaurants.length > 0
+                ? `${restaurants.length} saved venues in this workspace`
+                : 'Your workspace is ready for real venues'}
             </p>
             <p className="mt-0.5 text-[11px] text-ink-500">
-              All venues and contacts are sample data. Discover, score and manage leads end-to-end; changes sync to the demo workspace automatically.
+              {restaurants.length > 0
+                ? 'Discover live restaurants, score them and manage every lead in one pipeline.'
+                : 'Run a live discovery search, then add the restaurants you want to work to your pipeline.'}
             </p>
           </div>
         </div>
         <Link
-          to="/settings"
+          to={restaurants.length > 0 ? '/settings' : '/discover'}
           className="shrink-0 text-[11px] font-semibold text-brand-700 transition hover:text-brand-800"
         >
-          Manage demo data →
+          {restaurants.length > 0 ? 'Manage workspace →' : 'Start discovering →'}
         </Link>
       </div>
 

@@ -1,16 +1,23 @@
 import { createApp } from './app';
 import { config, assertSecurityConfig } from './config/env';
 import { connectDatabase, disconnectDatabase } from './lib/db';
-import { ensureSeeded } from './data/seed';
+import { ensureWorkspace, seedDatabase } from './data/seed';
 
 async function main(): Promise<void> {
   assertSecurityConfig();
 
   await connectDatabase();
 
-  if (config.seedOnStart) {
-    const seeded = await ensureSeeded();
+  if (config.seedDemoData) {
+    const seeded = await seedDatabase(false);
     console.log(seeded ? '[seed] demo workspace created' : '[seed] existing workspace kept');
+  } else {
+    const created = await ensureWorkspace();
+    console.log(
+      created
+        ? '[seed] empty workspace created; demo data is off. Use discovery to add real venues.'
+        : '[seed] existing workspace kept; demo data is off.',
+    );
   }
 
   const app = createApp();

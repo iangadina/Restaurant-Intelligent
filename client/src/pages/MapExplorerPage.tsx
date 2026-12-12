@@ -78,7 +78,7 @@ export function MapExplorerPage() {
       return;
     }
     exportRestaurantsCsv(filtered);
-    toast.success('Map data exported', `${filtered.length} demo venues downloaded as CSV.`);
+    toast.success('Map data exported', `${filtered.length} venues downloaded as CSV.`);
   };
 
   return (
@@ -170,7 +170,7 @@ export function MapExplorerPage() {
                 <UsersRound className="h-3 w-3" /> {leadsOnMap} in CRM
               </span>
               <span className="flex items-center gap-1">
-                <Globe className="h-3 w-3" /> {formatNumber(filtered.length)} demo venues
+                <Globe className="h-3 w-3" /> {formatNumber(filtered.length)} venues
               </span>
             </div>
           </div>

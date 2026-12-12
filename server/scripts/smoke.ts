@@ -298,10 +298,14 @@ async function main(): Promise<void> {
   assert.equal(synced.body.data.leads.length, 32);
   ok('PUT /api/workspace restores a full snapshot');
 
-  const reset = await json<{ data: { leads: unknown[] } }>('/api/workspace/reset', { method: 'POST' });
+  const reset = await json<{ data: { leads: unknown[]; restaurants: unknown[] } }>(
+    '/api/workspace/reset',
+    { method: 'POST' },
+  );
   assert.equal(reset.status, 200);
-  assert.equal(reset.body.data.leads.length, 32);
-  ok('POST /api/workspace/reset reseeds the demo workspace');
+  assert.equal(reset.body.data.leads.length, 0);
+  assert.equal(reset.body.data.restaurants.length, 0);
+  ok('POST /api/workspace/reset clears every lead and venue');
 
   const missing = await json<{ error: string }>('/api/leads/does-not-exist');
   assert.equal(missing.status, 404);

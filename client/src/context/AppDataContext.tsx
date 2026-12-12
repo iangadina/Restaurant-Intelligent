@@ -347,7 +347,12 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         rating: restaurant.rating,
         reviewCount: restaurant.reviewCount,
         status: 'New',
-        source: 'Google Places (Demo)',
+        source:
+          restaurant.source === 'serpapi'
+            ? 'SerpAPI'
+            : restaurant.source === 'google'
+              ? 'Google Places'
+              : 'Google Places (Demo)',
         restaurantId: restaurant.id,
       }),
     [addLead],

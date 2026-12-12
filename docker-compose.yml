@@ -25,7 +25,7 @@ services:
       PORT: 4000
       MONGODB_URI: mongodb://mongo:27017/restaurant-intelligence
       CLIENT_ORIGIN: "http://localhost:${API_PORT:-4000}"
-      SEED_ON_START: "true"
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       SERVE_CLIENT: "true"
       TRUST_PROXY: "true"
       AUTH_PASSWORD: ${AUTH_PASSWORD:-restaurant}

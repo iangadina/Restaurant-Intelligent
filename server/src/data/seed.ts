@@ -6,12 +6,26 @@ import { RestaurantModel } from '../models/Restaurant';
 import { LeadModel } from '../models/Lead';
 import { SettingsModel } from '../models/Settings';
 
+/** Demo fixtures, used only by tests and when SEED_DEMO_DATA is explicitly on. */
 export function createSeedData(): AppData {
   return {
     restaurants: sampleRestaurants,
     leads: sampleLeads,
     settings: defaultSettings,
   };
+}
+
+/**
+ * Ensures the workspace settings document exists without inserting any demo
+ * venues or leads. Fresh installs start with an empty pipeline.
+ */
+export async function ensureWorkspace(): Promise<boolean> {
+  const result = await SettingsModel.updateOne(
+    { key: 'workspace' },
+    { $setOnInsert: { key: 'workspace', ...defaultSettings } },
+    { upsert: true },
+  );
+  return result.upsertedCount > 0;
 }
 
 /**
@@ -39,6 +53,11 @@ export async function seedDatabase(force = false): Promise<boolean> {
   return true;
 }
 
-export async function ensureSeeded(): Promise<boolean> {
-  return seedDatabase(false);
+/**
+ * Clears every lead and discovered venue while keeping the owner's settings
+ * (profile, scoring and AI configuration). Never seeds demo data.
+ */
+export async function resetDatabase(): Promise<void> {
+  await Promise.all([RestaurantModel.deleteMany({}), LeadModel.deleteMany({})]);
+  await ensureWorkspace();
 }

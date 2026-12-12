@@ -68,7 +68,7 @@ export function LoginPage() {
         </div>
 
         <p className="relative text-[11px] text-ink-500">
-          Restaurant Intelligence · Kenya · Demo workspace
+          Restaurant Intelligence · Kenya
         </p>
       </aside>
 

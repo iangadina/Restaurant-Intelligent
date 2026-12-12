@@ -2,13 +2,13 @@
 
 A full-stack workspace for restaurant discovery and lead management, built around the Kenyan market. It is a single-user tool for one operator and their AI assistant: search venues on a map, score and qualify leads, manage a pipeline, track notes and activity, and monitor performance from one private workspace.
 
-> **Demo data notice:** every venue, address, phone number, email and person in this project is fictional. Email addresses use reserved `example.com` domains and phone numbers are synthetic. Nothing here is intended for real outreach.
+> **Demo data notice:** the app is designed to run on live data. A bundled demo workspace remains available for tests and local demos, but it is off by default (`SEED_DEMO_DATA=false`). Every demo venue, address, phone number, email and person is fictional: email addresses use reserved `example.com` domains and phone numbers are synthetic. Never use demo contacts for real outreach.
 
 ---
 
 ## Highlights
 
-- **Discovery** — search the bundled 40-venue dataset by city, category, rating and contactability, with results on an interactive OpenStreetMap. Requests go through the API server, which switches to live Google Places or SerpAPI Google Maps when `GOOGLE_PLACES_API_KEY` or `SERPAPI_API_KEY` is set.
+- **Discovery** — search live venues by city, category, rating and contactability, with results on an interactive OpenStreetMap. Requests go through the API server, which uses Google Places or SerpAPI Google Maps when a key is configured. Without a key it serves a clearly labelled demo set so the interface still works.
 - **Explainable lead scoring** — every lead scores 0–100 from rating, review volume, contactability, category fit and data completeness. Weights are editable in Settings, and all leads are recalculated when they change.
 - **CRM** — lead list with filters, search, sorting, bulk status actions, CSV export and detailed lead records.
 - **Lead detail** — contact actions (call, WhatsApp, email, website), notes, audit-style activity timeline, score breakdown and a location map.
@@ -17,7 +17,7 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 - **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
 - **AI copilot** — a docked assistant (⌘J) that searches venues, reads the pipeline, researches public websites and prepares lead updates. Every write is a proposal you confirm; applied changes are logged with actor `AI Assistant`. Provider, model and API key are switchable in Settings.
 - **Web research** — a Research panel on each lead and two copilot tools (`research_venue`, `fetch_website`) that read the venue's public pages and, when configured, Google Places or SerpAPI web results. Returns a summary, menu highlights, hours, social links, cited web snippets and source URLs. Nothing is saved until you press **Save to lead**.
-- **Settings** — personal profile, business details, default search city, scoring weights, AI provider/model/key, export preferences, workspace backup and demo reset.
+- **Settings** — personal profile, business details, default search city, scoring weights, AI provider/model/key, export preferences, workspace backup and a clear-workspace action.
 - **Private by default** — single-owner password login with signed, httpOnly session cookies, Helmet security headers and API rate limiting.
 - **Resilient persistence** — MongoDB is the source of truth when the API is online; a LocalStorage snapshot keeps the UI working offline and renders instantly. Edits sync per lead with optimistic concurrency, conflict merges and exponential backoff.
 
@@ -86,7 +86,7 @@ npm run dev
 - API: **http://localhost:4000**
 - Health: **http://localhost:4000/health**
 
-Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `change-me`). The server inserts the demo workspace automatically on first start (`SEED_ON_START=true`).
+Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `change-me`). The server starts with an empty workspace and fills it from live discovery. Set `SEED_DEMO_DATA=true` only if you want the fictional demo fixtures for a local walkthrough.
 
 > This development machine has no AVX CPU support, so local MongoDB must be 4.4 or older (MongoDB 5+ crashes with `SIGILL`). The Docker Compose file pins `mongo:4.4` for that reason. On a modern host, switch the image to `mongo:7`.
 
@@ -100,7 +100,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `NODE_ENV` | `development` | Runtime mode |
 | `MONGODB_URI` | `mongodb://127.0.0.1:27017/restaurant-intelligence` | MongoDB connection |
 | `CLIENT_ORIGIN` | `http://localhost:5173` | Allowed CORS origins (comma-separated, `*` for any) |
-| `SEED_ON_START` | `true` | Insert demo data when the workspace is empty |
+| `SEED_DEMO_DATA` | `false` | Insert the fictional demo venues and leads when the workspace is empty |
 | `SERVE_CLIENT` | `true` in production | Serve `client/dist` from Express |
 | `CLIENT_DIST` | `../client/dist` | Path to the built client |
 | `TRUST_PROXY` | `true` | Trust one proxy hop for secure cookies and rate-limit IPs |
@@ -168,7 +168,7 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `POST` | `/auth/logout` | Clear the session cookie |
 | `GET` | `/workspace` | Full workspace: restaurants, leads, settings |
 | `PUT` | `/workspace` | Replace the full workspace snapshot |
-| `POST` | `/workspace/reset` | Re-seed the demo workspace |
+| `POST` | `/workspace/reset` | Delete all leads and venues; keep settings |
 | `GET` | `/restaurants` | Filter by `q`, `city`, `category`, `minRating`, `hasPhone`, `hasWebsite` |
 | `GET` | `/restaurants/:id` | Single restaurant |
 | `GET` | `/leads` | Filter by `q`, `status`, `city`, `category`, `minScore`; sort with `sort=recent\|oldest\|name\|rating\|score` |
@@ -281,11 +281,11 @@ Research is **read-only**. The card shows the result first; press **Save to lead
 - Results are cached for 24 hours; press **Refresh** to bypass the cache.
 - `GOOGLE_PLACES_API_KEY` and `SERPAPI_API_KEY` are both optional. With SerpAPI, research can find a missing website and cite web snippets. With neither key, research still reads a known website and says that Google Places was not checked.
 
-Demo restaurants use fictional `.example.com` domains. Paste a real restaurant URL into the research card to try live research against the demo data. For a fully live discovery list, set `SERPAPI_API_KEY` or `GOOGLE_PLACES_API_KEY`; the seeded CRM leads remain until you delete them or add live venues to the pipeline.
+Demo restaurants use fictional `.example.com` domains. With `SEED_DEMO_DATA=true`, you can paste a real restaurant URL into the research card to try live research against demo leads. For real work, leave demo data off and add venues from live discovery; the pipeline starts empty so every lead is a real business.
 
 ## Persistence model
 
-1. The client renders immediately from a LocalStorage snapshot, falling back to bundled demo data on first visit.
+1. The client renders immediately from a LocalStorage snapshot. On a first visit the workspace is empty; venues arrive from live discovery.
 2. On load it requests `GET /api/workspace`. When the API answers, MongoDB becomes the source of truth and its records become the sync baseline.
 3. Each edit is debounced and saved to LocalStorage. The sync layer then diffs against the baseline and sends only what changed:
    - changed or new leads go to `PUT /api/leads/:id` using a client-generated id;
@@ -294,7 +294,7 @@ Demo restaurants use fictional `.example.com` domains. Paste a real restaurant U
 4. Every lead write carries the last known `updatedAt`. If another session changed the same lead first, the API returns `409` with the current record; the client merges notes and activity, keeps the local scalar edits and retries once. Other leads are unaffected.
 5. Failed syncs retry with exponential backoff. An expired session stops syncing and returns you to the login screen.
 
-The full-snapshot `PUT /api/workspace` route remains for demo resets and API consumers, but the browser no longer uses it for normal edits.
+The full-snapshot `PUT /api/workspace` route remains for backups and API consumers, but the browser no longer uses it for normal edits.
 
 ## Testing
 
@@ -315,7 +315,7 @@ npm run smoke:research
 
 `npm run smoke:research` verifies the SSRF guard, research sanitising, persistence on a lead and the explicit clear path without calling third-party services.
 
-`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds it, boots the Express app, and exercises 26 checks covering health, session state, workspace loading, filtering, lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, reset, 404 handling and both demo and live-ready discovery endpoints.
+`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds the demo fixtures for deterministic checks, boots the Express app, and exercises 26 checks covering health, session state, workspace loading, filtering, lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, workspace clearing, 404 handling and both demo and live-ready discovery endpoints.
 
 GitHub Actions runs typecheck, unit tests, build and smoke on every push and pull request (`.github/workflows/ci.yml`).
 

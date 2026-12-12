@@ -278,10 +278,10 @@ export function Sidebar({
                 <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-500/15 text-brand-400">
                   <Sparkles className="h-3.5 w-3.5" />
                 </span>
-                <p className="text-[10px] font-bold uppercase tracking-widest text-brand-300">Demo workspace</p>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-brand-300">Workspace</p>
               </div>
               <p className="mt-2 text-[11px] leading-relaxed text-ink-400">
-                Sample Kenyan venues and leads are loaded. Every change syncs automatically.
+                Leads and saved venues sync automatically.
               </p>
               <button
                 type="button"
@@ -291,7 +291,7 @@ export function Sidebar({
                 }}
                 className="mt-2.5 text-[11px] font-semibold text-brand-400 transition hover:text-brand-300"
               >
-                Manage demo data →
+                Open settings →
               </button>
             </div>
           ) : null}

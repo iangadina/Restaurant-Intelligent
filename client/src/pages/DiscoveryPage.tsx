@@ -682,7 +682,7 @@ export function DiscoveryPage() {
           <span className="h-2 w-2 rounded-full bg-slate-400" /> Not in CRM
         </span>
         <span className="ml-auto flex items-center gap-1.5">
-          <Globe className="h-3 w-3" /> OpenStreetMap · demo venues
+          <Globe className="h-3 w-3" /> OpenStreetMap · venues
         </span>
       </div>
 
