@@ -94,10 +94,10 @@
 }
 
 .leaflet-control-attribution {
-  background: rgba(255, 255, 255, 0.82) !important;
+  background: rgba(255, 255, 255, 0.9) !important;
   backdrop-filter: blur(6px);
-  font-size: 9px !important;
-  color: #8595ab !important;
+  font-size: 10px !important;
+  color: #4b5a70 !important;
   border-radius: 6px 0 0 0;
   padding: 2px 6px !important;
 }

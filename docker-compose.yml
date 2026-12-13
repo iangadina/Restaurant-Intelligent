@@ -16,7 +16,12 @@ services:
       start_period: 20s
 
   api:
-    build: .
+    build:
+      context: .
+      args:
+        VITE_MAP_TILE_URL: ${VITE_MAP_TILE_URL:-}
+        VITE_MAP_TILE_ATTRIBUTION: ${VITE_MAP_TILE_ATTRIBUTION:-}
+        VITE_MAP_TILE_MAX_ZOOM: ${VITE_MAP_TILE_MAX_ZOOM:-}
     restart: unless-stopped
     ports:
       - "${API_PORT:-4000}:4000"

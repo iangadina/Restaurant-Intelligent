@@ -11,6 +11,14 @@ RUN npm ci --no-audit --no-fund
 
 COPY client client
 COPY server server
+# Map tiles are compiled into the client at build time. Pass these as build
+# args (or leave empty for the OpenStreetMap defaults).
+ARG VITE_MAP_TILE_URL=
+ARG VITE_MAP_TILE_ATTRIBUTION=
+ARG VITE_MAP_TILE_MAX_ZOOM=
+ENV VITE_MAP_TILE_URL=$VITE_MAP_TILE_URL \
+    VITE_MAP_TILE_ATTRIBUTION=$VITE_MAP_TILE_ATTRIBUTION \
+    VITE_MAP_TILE_MAX_ZOOM=$VITE_MAP_TILE_MAX_ZOOM
 RUN npm run build
 
 # Keep only production dependencies in the runtime image.

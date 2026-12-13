@@ -40,6 +40,7 @@ import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
 import { scoreLead } from '@/services/leadScoringService';
 import { SCORE_TIERS } from '@/lib/constants';
+import { MAP_TILE_ATTRIBUTION, MAP_TILE_MAX_ZOOM, MAP_TILE_URL } from '@/lib/mapTiles';
 import { cn, formatDate, formatDateTime, formatNumber, formatRelative, percent, phoneDigits, scoreTone } from '@/lib/utils';
 
 export function LeadDetailPage() {
@@ -446,9 +447,13 @@ export function LeadDetailPage() {
                   zoom={15}
                   scrollWheelZoom={false}
                   className="h-full w-full"
-                  attributionControl={false}
+                  attributionControl
                 >
-                  <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                  <TileLayer
+                    attribution={MAP_TILE_ATTRIBUTION}
+                    url={MAP_TILE_URL}
+                    maxZoom={MAP_TILE_MAX_ZOOM}
+                  />
                   <CircleMarker
                     center={[lead.lat, lead.lng]}
                     radius={9}

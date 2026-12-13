@@ -45,6 +45,13 @@ async function main(): Promise<void> {
   assert.equal(health.body.database, 'connected');
   ok('GET /health reports a connected database');
 
+  const healthResponse = await fetch(`${base}/health`);
+  assert.equal(
+    healthResponse.headers.get('referrer-policy'),
+    'strict-origin-when-cross-origin',
+  );
+  ok('Responses send a Referer so OSM tile requests are accepted');
+
   const session = await json<{ authenticated: boolean; authRequired: boolean }>('/api/auth/session');
   assert.equal(session.status, 200);
   assert.equal(session.body.authenticated, true);

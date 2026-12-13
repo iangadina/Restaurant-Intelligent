@@ -33,6 +33,9 @@ export function createApp() {
       // block them. Security headers other than CSP are still applied.
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
+      // OpenStreetMap tiles require a valid Referer from web pages. Helmet's
+      // default `no-referrer` strips it, which gets the tile requests blocked.
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }),
   );
   app.use(

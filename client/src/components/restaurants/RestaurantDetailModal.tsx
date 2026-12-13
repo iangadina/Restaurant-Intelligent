@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { Lead, Restaurant } from '@/types';
+import { MAP_TILE_ATTRIBUTION, MAP_TILE_MAX_ZOOM, MAP_TILE_URL } from '@/lib/mapTiles';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { StatusBadge } from '@/components/ui/Badge';
@@ -154,9 +155,13 @@ export function RestaurantDetailModal({
               zoom={15}
               scrollWheelZoom={false}
               className="h-full w-full"
-              attributionControl={false}
+              attributionControl
             >
-              <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+              <TileLayer
+                attribution={MAP_TILE_ATTRIBUTION}
+                url={MAP_TILE_URL}
+                maxZoom={MAP_TILE_MAX_ZOOM}
+              />
               <CircleMarker
                 center={[restaurant.lat, restaurant.lng]}
                 radius={10}

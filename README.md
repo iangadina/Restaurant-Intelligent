@@ -134,6 +134,11 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VITE_API_URL` | empty | Absolute API URL. Leave blank for the Vite proxy or same-origin production host. |
+| `VITE_MAP_TILE_URL` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Map tile template. Point at a hosted or self-run provider for heavier traffic. |
+| `VITE_MAP_TILE_ATTRIBUTION` | OpenStreetMap contributors | Visible map credit; must match the tile provider. |
+| `VITE_MAP_TILE_MAX_ZOOM` | `19` | Maximum zoom served by the tile provider. |
+
+> **Map tiles:** the app follows the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/). It uses the canonical `tile.openstreetmap.org` host, keeps attribution visible on every map (including the lead and venue detail maps), sends a Referer (`strict-origin-when-cross-origin`) and never prefetches or bulk-downloads tiles. For heavier traffic, switch `VITE_MAP_TILE_URL` to a hosted or self-run OSM-derived provider and update `VITE_MAP_TILE_ATTRIBUTION`.
 
 > Provider keys stay on the server. Discovery calls `POST /api/places/search`; the browser never receives `GOOGLE_PLACES_API_KEY` or `SERPAPI_API_KEY`.
 >
@@ -322,7 +327,7 @@ npm run smoke:research
 
 `npm run smoke:research` verifies the SSRF guard, research sanitising, persistence on a lead and the explicit clear path without calling third-party services.
 
-`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds the demo fixtures for deterministic checks, boots the Express app, and exercises 26 checks covering health, session state, workspace loading, filtering, lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, workspace clearing, 404 handling and both demo and live-ready discovery endpoints.
+`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds the demo fixtures for deterministic checks, boots the Express app, and exercises 28 checks covering health, security headers, session state, workspace loading, filtering, lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, workspace clearing, 404 handling and both demo and live-ready discovery endpoints.
 
 GitHub Actions runs typecheck, unit tests, build and smoke on every push and pull request (`.github/workflows/ci.yml`).
 

@@ -4,6 +4,7 @@ import L from 'leaflet';
 import { ExternalLink, MapPin, Phone, Star } from 'lucide-react';
 import type { Lead, Restaurant } from '@/types';
 import { STATUS_META } from '@/lib/constants';
+import { MAP_TILE_ATTRIBUTION, MAP_TILE_MAX_ZOOM, MAP_TILE_URL } from '@/lib/mapTiles';
 import { formatNumber, cn } from '@/lib/utils';
 
 interface MapRestaurant {
@@ -113,8 +114,9 @@ export function RestaurantMap({
       attributionControl
     >
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        attribution={MAP_TILE_ATTRIBUTION}
+        url={MAP_TILE_URL}
+        maxZoom={MAP_TILE_MAX_ZOOM}
       />
       <MapController items={items} selected={selected} fitKey={fitKey} focus={focus} />
       {items.map((item) => {
