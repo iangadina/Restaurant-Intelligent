@@ -4,7 +4,7 @@ import { CITIES } from '../types';
 /**
  * Google Maps returns every kind of business for a free-text query. These
  * patterns keep hardware stores, schools and hotels out of restaurant
- * discovery while accepting bars, cafes, bakeries and restaurants.
+ * discovery while accepting bars, cafés, bakeries and coffee shops.
  */
 const FOOD_VENUE = new RegExp(
   [
@@ -21,7 +21,8 @@ const FOOD_VENUE = new RegExp(
     '\\bdeli\\b',
     'diner',
     'eatery',
-    'food',
+    'food court',
+    'fast food',
     'meal',
     'ice cream',
     'juice',
@@ -39,6 +40,8 @@ const FOOD_VENUE = new RegExp(
     'barbecue',
     'smoothie',
     'dessert',
+    'cake',
+    'donut',
     'creamery',
     'noodle',
     'ramen',
@@ -48,6 +51,43 @@ const FOOD_VENUE = new RegExp(
     'sandwich',
     'breakfast',
     'brunch',
+  ].join('|'),
+);
+
+/**
+ * Retail and accommodation types that should stay rejected even when the type
+ * also contains a food word ("wholesale food store", "hotel restaurant").
+ */
+const STRONG_NON_FOOD_VENUE = new RegExp(
+  [
+    'hotel',
+    'lodging',
+    'motel',
+    'school',
+    'university',
+    'college',
+    'academy',
+    'institute',
+    'supply store',
+    'wholesal',
+    'supermarket',
+    'grocery',
+    'convenience store',
+    'butcher shop',
+    'liquor store',
+    'gas station',
+    'repair shop',
+    'electronics',
+    'hardware',
+    'pharmacy',
+    'hospital',
+    'clinic',
+    '\\bbank\\b',
+    '\\batm\\b',
+    'real estate',
+    'travel agency',
+    'car dealer',
+    'auto repair',
   ].join('|'),
 );
 
@@ -140,10 +180,12 @@ export function isFoodVenue(input: {
   description?: string;
 }): boolean {
   const { typeText, nameText } = venueText(input);
-  // Reject retail/education types even when they mention food ("wholesale
-  // food store") before accepting a weaker food word.
-  if (NON_FOOD_VENUE.test(typeText)) return false;
+  // Strong retail/accommodation types stay rejected even when they mention a
+  // food word. Everything else is accepted when it has a food signal, which
+  // intentionally recovers "Coffee shop" and "Chicken shop".
+  if (STRONG_NON_FOOD_VENUE.test(typeText)) return false;
   if (FOOD_VENUE.test(typeText)) return true;
+  if (NON_FOOD_VENUE.test(typeText)) return false;
   return FOOD_VENUE.test(nameText);
 }
 

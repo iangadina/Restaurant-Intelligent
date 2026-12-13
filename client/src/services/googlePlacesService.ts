@@ -1,4 +1,4 @@
-import type { DiscoveryFilters, DiscoveryResult } from '@/types';
+import type { City, DiscoveryFilters, DiscoveryResult, DiscoverySweep } from '@/types';
 import type { RestaurantDiscoveryService } from '@/services/discoveryContracts';
 import { apiRequest } from '@/services/api';
 
@@ -7,6 +7,7 @@ export interface DiscoveryStatus {
   provider: 'google' | 'serpapi' | 'mock';
   googlePlaces?: boolean;
   serpApi?: boolean;
+  sweep?: boolean;
 }
 
 /**
@@ -52,3 +53,16 @@ export async function fetchDiscoveryStatus(): Promise<DiscoveryStatus | null> {
 }
 
 export const googlePlacesService = new GooglePlacesService();
+
+/** Starts a background area/category/brand sweep for one city. */
+export async function startDiscoverySweep(city: City): Promise<DiscoverySweep> {
+  return apiRequest<DiscoverySweep>('/api/places/sweep', {
+    method: 'POST',
+    body: JSON.stringify({ city }),
+  });
+}
+
+/** Polls a running full-city sweep. */
+export async function fetchDiscoverySweep(id: string): Promise<DiscoverySweep> {
+  return apiRequest<DiscoverySweep>(`/api/places/sweep/${encodeURIComponent(id)}`);
+}

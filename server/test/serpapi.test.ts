@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   mapSerpApiRestaurant,
+  parseSerpApiLocalResult,
   pickOfficialWebsite,
   type SerpApiLocalResult,
   type SerpApiWebResult,
@@ -85,6 +86,86 @@ describe('SerpAPI discovery mapping', () => {
         'Nairobi',
       )?.category,
     ).toBe('Continental');
+  });
+
+  it('keeps coffee shops and cafes that a generic shop rule used to drop', () => {
+    const coffeeShop = mapSerpApiRestaurant(
+      {
+        ...base,
+        title: 'Second Cup',
+        type: 'Coffee shop',
+        types: ['Coffee shop', 'Cafe'],
+        placeId: 'p9',
+      },
+      'Mombasa',
+    );
+    expect(coffeeShop).not.toBeNull();
+    expect(coffeeShop?.category).toBe('Cafe');
+
+    const teaHouse = mapSerpApiRestaurant(
+      { ...base, title: 'Java House', type: 'Coffee shop', types: [], placeId: 'p10' },
+      'Nairobi',
+    );
+    expect(teaHouse).not.toBeNull();
+  });
+
+  it('rejects hotels and stores even when the type mentions food', () => {
+    expect(
+      mapSerpApiRestaurant(
+        { ...base, title: 'Sarova Hotel Restaurant', type: 'Hotel restaurant', placeId: 'p11' },
+        'Nairobi',
+      ),
+    ).toBeNull();
+    expect(
+      mapSerpApiRestaurant(
+        { ...base, title: 'Mama Ngina Grocery', type: 'Grocery store', types: [], placeId: 'p12' },
+        'Nairobi',
+      ),
+    ).toBeNull();
+  });
+
+  it('records the neighbourhood in both the area and discovery scope', () => {
+    const venue = mapSerpApiRestaurant(
+      { ...base, title: 'Nyali Seafood', address: 'Links Road, Nyali, Mombasa', placeId: 'p13' },
+      'Mombasa',
+    );
+    expect(venue?.area).toBe('Nyali');
+    expect(venue?.city).toBe('Mombasa');
+  });
+});
+
+describe('SerpAPI raw parsing', () => {
+  it('reads a type that arrives as an array', () => {
+    const parsed = parseSerpApiLocalResult({
+      title: 'Second Cup Mombasa,Kenya',
+      place_id: 'ChIJsecondcup',
+      address: 'Links Rd, Mombasa',
+      rating: 4.6,
+      reviews: 512,
+      website: 'https://www.sckenya.com/',
+      type: ['Cafe'],
+      gps_coordinates: { latitude: -4.0278266, longitude: 39.7171797 },
+    });
+    expect(parsed?.type).toBe('Cafe');
+    expect(parsed?.types).toEqual(['Cafe']);
+
+    const restaurant = parsed ? mapSerpApiRestaurant(parsed, 'Mombasa') : null;
+    expect(restaurant).not.toBeNull();
+    expect(restaurant?.name).toBe('Second Cup Mombasa,Kenya');
+    expect(restaurant?.category).toBe('Cafe');
+    expect(restaurant?.city).toBe('Mombasa');
+  });
+
+  it('reads the normal string type and nested types', () => {
+    const parsed = parseSerpApiLocalResult({
+      title: 'Ridge Pizza',
+      place_id: 'p20',
+      type: 'Pizza restaurant',
+      types: ['Pizza restaurant', 'Fast food restaurant'],
+      gps_coordinates: { latitude: -1.2, longitude: 36.8 },
+    });
+    expect(parsed?.type).toBe('Pizza restaurant');
+    expect(parsed?.types).toEqual(['Pizza restaurant', 'Fast food restaurant']);
   });
 });
 

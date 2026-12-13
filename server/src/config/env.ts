@@ -118,6 +118,17 @@ export const config = {
     100,
     Math.max(20, numberFromEnv(process.env.SERPAPI_MAX_RESULTS, 100)),
   ),
+  // Full-city discovery sweep: pages fetched per neighbourhood and how many
+  // SerpAPI queries run concurrently. One page per area is usually enough
+  // because each query is already geographically narrow.
+  sweepPagesPerArea: Math.min(
+    3,
+    Math.max(1, numberFromEnv(process.env.DISCOVERY_SWEEP_PAGES, 1)),
+  ),
+  sweepConcurrency: Math.min(
+    4,
+    Math.max(1, numberFromEnv(process.env.DISCOVERY_SWEEP_CONCURRENCY, 2)),
+  ),
 
   // Public-web research for leads. Website fetches are server-side only.
   research: {

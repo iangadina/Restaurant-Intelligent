@@ -67,6 +67,8 @@ export interface Restaurant {
   description?: string;
   /** Google Places place id for live venues. */
   placeId?: string;
+  /** Neighbourhood or scope of the discovery query that found this venue. */
+  discoveryArea?: string;
   /** Last time a live discovery search returned this venue. */
   lastSeenAt?: string;
   /** How many live searches have returned this venue. */
@@ -219,6 +221,27 @@ export interface DiscoveryResult {
     checkedAt?: string;
     note: string;
   };
+}
+
+export interface DiscoverySweep {
+  id: string;
+  city: City;
+  status: 'running' | 'done' | 'error';
+  totalSteps: number;
+  completedSteps: number;
+  current: string;
+  searches: number;
+  uniqueVenues: number;
+  areasCovered: number;
+  categoriesChecked: number;
+  brandsChecked: number;
+  newCount?: number;
+  existingCount?: number;
+  checkedAt?: string;
+  startedAt: string;
+  finishedAt?: string;
+  warnings: string[];
+  error?: string;
 }
 
 export interface LeadFormValues {

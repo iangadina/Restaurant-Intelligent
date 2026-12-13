@@ -114,6 +114,8 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `SERPAPI_API_KEY` | empty | Enables live Google Maps discovery and web research when Google Places is absent |
 | `SERPAPI_TIMEOUT_MS` | `12000` | SerpAPI request timeout |
 | `SERPAPI_MAX_RESULTS` | `100` | Google Maps venues per discovery (20–100, fetched in pages of 20) |
+| `DISCOVERY_SWEEP_PAGES` | `1` | Pages per neighbourhood during a full-city sweep (1–3) |
+| `DISCOVERY_SWEEP_CONCURRENCY` | `2` | Parallel SerpAPI queries during a full-city sweep (1–4) |
 | `RESEARCH_CACHE_TTL_MS` | `86400000` | How long website research is cached (24 hours) |
 | `RESEARCH_TIMEOUT_MS` | `8000` | Per-page fetch timeout |
 | `RESEARCH_RESPECT_ROBOTS` | `true` | Honour `robots.txt` when reading public pages |
@@ -138,6 +140,8 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 > **Live vs demo:** with either discovery key set, results come from the live provider and a provider failure is shown as an error — the server does not silently fall back to demo venues. Demo data is served only when no discovery key is configured. When both keys exist, Google Places is used first and SerpAPI is the fallback.
 >
 > SerpAPI calls count against your plan. Google Maps returns 20 venues per page, so a discovery with `SERPAPI_MAX_RESULTS=100` uses up to five requests. Pressing **Search** checks the live provider and reports how many venues are new; changing city, category, rating, phone or website filters reuses the venues already stored in MongoDB and never calls SerpAPI. Discovery keeps only venues with a food or drink signal, so name searches no longer return schools, shops and hotels. Concurrent identical searches are collapsed into one upstream call. Research is cached for 24 hours.
+>
+> **Full city sweep:** a single city query only sees Google's top-ranked page. **Run full city sweep** on the Discovery page queries every curated neighbourhood (Nairobi, Mombasa, Kisumu, Nakuru, Eldoret), then sweeps cafés, fast food, pizza, chicken, bars and bakeries plus known chains, merges the results by place id and stores them. With the defaults it spends roughly 40–50 SerpAPI searches per city and runs in the background; progress, areas checked and new-versus-known counts are shown on the page. Depth and concurrency are configurable with `DISCOVERY_SWEEP_PAGES` and `DISCOVERY_SWEEP_CONCURRENCY`. Sweep progress is kept in memory, so a restart cancels a running sweep; stored venues are unaffected.
 
 ## Commands
 
@@ -188,6 +192,8 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `GET` | `/analytics/acquisition` | Monthly lead and conversion counts |
 | `GET` | `/places/status` | Which discovery provider is live (`google`, `serpapi` or `mock`) |
 | `POST` | `/places/search` | Discovery search; `refresh: true` checks the live provider, otherwise stored venues are filtered locally |
+| `POST` | `/places/sweep` | Starts a background full-city area/category/chain sweep (returns `202`) |
+| `GET` | `/places/sweep/:id` | Polls a running or finished sweep |
 | `POST` | `/research/venue` | Read a venue's public website and optional Google place; returns research without saving |
 | `GET` | `/ai/config` | Effective provider/model plus a masked key hint (never the key) |
 | `PUT` | `/ai/config` | Save provider, model, base URL and API key |

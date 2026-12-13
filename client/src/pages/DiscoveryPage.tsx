@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Building2,
   Download,
   Filter,
   Globe,
@@ -10,17 +11,28 @@ import {
   Map as MapIcon,
   MapPin,
   Phone,
+  Radar,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
   Star,
+  Store,
+  Tag,
   UserPlus,
   Check,
   Info,
   ArrowUpRight,
 } from 'lucide-react';
-import type { DiscoveryFilters, DiscoveryResult, LeadStatus, Restaurant, RestaurantCategory, City } from '@/types';
+import type {
+  DiscoveryFilters,
+  DiscoveryResult,
+  DiscoverySweep,
+  LeadStatus,
+  Restaurant,
+  RestaurantCategory,
+  City,
+} from '@/types';
 import { CITIES, LEAD_STATUSES, RESTAURANT_CATEGORIES } from '@/types';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -28,6 +40,7 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox, Field, Input, Select } from '@/components/ui/Form';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { EmptyState, LoadingBlock, NoResults, Spinner } from '@/components/ui/Feedback';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RestaurantCard } from '@/components/restaurants/RestaurantCard';
 import { RestaurantAvatar } from '@/components/restaurants/RestaurantAvatar';
 import { RestaurantDetailModal } from '@/components/restaurants/RestaurantDetailModal';
@@ -35,6 +48,7 @@ import { RestaurantMap } from '@/components/restaurants/RestaurantMap';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
 import { restaurantDiscoveryService, fetchDiscoveryStatus } from '@/services/restaurantDiscoveryService';
+import { startDiscoverySweep, fetchDiscoverySweep } from '@/services/googlePlacesService';
 import { exportRestaurantsCsv } from '@/services/csvService';
 import { CITY_COORDS, KENYA_CENTER, STATUS_META } from '@/lib/constants';
 import { cn, formatNumber, formatRelative } from '@/lib/utils';
@@ -81,6 +95,11 @@ export function DiscoveryPage() {
   const hasRun = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
 
+  const [sweep, setSweep] = useState<DiscoverySweep | null>(null);
+  const [sweepStarting, setSweepStarting] = useState(false);
+  const [sweepConfirmOpen, setSweepConfirmOpen] = useState(false);
+  const [sweepAvailable, setSweepAvailable] = useState(false);
+
   const runDiscovery = useCallback(async (next: FilterState, refresh = false) => {
     const currentRun = ++runId.current;
     setLoading(true);
@@ -112,7 +131,56 @@ export function DiscoveryPage() {
     }
   }, []);
 
-  // Initial discovery run.
+  const defaultSweepCity: City = filters.city === 'All' ? settings.defaultCity : filters.city;
+
+  const startSweep = useCallback(async () => {
+    setSweepConfirmOpen(false);
+    setSweepStarting(true);
+    try {
+      const job = await startDiscoverySweep(defaultSweepCity);
+      setSweep(job);
+      toast.info(
+        'Full city sweep started',
+        `${job.city}: ${job.totalSteps} area, category and chain checks running in the background.`,
+      );
+    } catch (sweepError) {
+      toast.error(
+        'Sweep could not start',
+        sweepError instanceof Error ? sweepError.message : 'Please try again.',
+      );
+    } finally {
+      setSweepStarting(false);
+    }
+  }, [defaultSweepCity, toast]);
+
+  // Poll the running sweep and refresh stored venues when it finishes.
+  useEffect(() => {
+    if (!sweep || sweep.status !== 'running') return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await fetchDiscoverySweep(sweep.id);
+        if (cancelled) return;
+        setSweep(next);
+        if (next.status === 'done') {
+          toast.success(
+            'City sweep finished',
+            `${next.uniqueVenues} venues checked · ${next.newCount ?? 0} new · ${next.existingCount ?? 0} already known.`,
+          );
+          void runDiscovery(filters);
+        } else if (next.status === 'error') {
+          toast.error('City sweep failed', next.error ?? 'Try again shortly.');
+        }
+      } catch {
+        // Keep the last known state; the next poll retries.
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sweep?.id, sweep?.status, sweep?.completedSteps]);
   useEffect(() => {
     void runDiscovery(initialFilters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -122,7 +190,10 @@ export function DiscoveryPage() {
   useEffect(() => {
     let cancelled = false;
     fetchDiscoveryStatus().then((status) => {
-      if (!cancelled) setLiveAvailable(status?.live ?? false);
+      if (!cancelled) {
+        setLiveAvailable(status?.live ?? false);
+        setSweepAvailable(Boolean(status?.sweep));
+      }
     });
     return () => {
       cancelled = true;
@@ -440,6 +511,92 @@ export function DiscoveryPage() {
         </form>
       </Card>
 
+      {sweepAvailable ? (
+        <Card className="p-4 sm:p-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+              <Radar className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-ink-900">
+                Near-complete {defaultSweepCity} coverage
+              </p>
+              <p className="mt-0.5 max-w-2xl text-[11px] leading-relaxed text-ink-500">
+                A single city search only sees Google&apos;s top ~100 ranked venues. The full sweep
+                checks each {defaultSweepCity} neighbourhood, then sweeps cafés, fast food, pizza,
+                chicken, bars and bakeries plus known chains such as Chicken Inn and Java House.
+                Everything found is merged and stored.
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            icon={<Radar className="h-4 w-4" />}
+            loading={sweepStarting || sweep?.status === 'running'}
+            onClick={() => setSweepConfirmOpen(true)}
+            className="shrink-0"
+          >
+            {sweep?.status === 'running' ? 'Sweeping…' : 'Run full city sweep'}
+          </Button>
+        </div>
+
+        {sweep ? (
+          <div className="mt-4 space-y-2.5 rounded-xl border border-ink-200 bg-ink-50/50 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <p className="font-semibold text-ink-800">
+                {sweep.status === 'running'
+                  ? `${sweep.current} · ${sweep.completedSteps} / ${sweep.totalSteps} checks`
+                  : sweep.status === 'done'
+                    ? `${sweep.city} sweep finished`
+                    : `${sweep.city} sweep failed`}
+              </p>
+              <p className="text-ink-500">
+                {sweep.uniqueVenues} unique venue{sweep.uniqueVenues === 1 ? '' : 's'} found
+              </p>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-ink-200">
+              <div
+                className={cn(
+                  'h-full rounded-full transition-all',
+                  sweep.status === 'error' ? 'bg-rose-500' : 'bg-brand-500',
+                )}
+                style={{
+                  width: `${Math.max(4, Math.round((sweep.completedSteps / Math.max(1, sweep.totalSteps)) * 100))}%`,
+                }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-ink-500">
+              <span className="flex items-center gap-1">
+                <Building2 className="h-3 w-3" /> {sweep.areasCovered} areas
+              </span>
+              <span className="flex items-center gap-1">
+                <Tag className="h-3 w-3" /> {sweep.categoriesChecked} categories
+              </span>
+              <span className="flex items-center gap-1">
+                <Store className="h-3 w-3" /> {sweep.brandsChecked} chains
+              </span>
+              {sweep.status === 'done' ? (
+                <span className="flex items-center gap-1 font-semibold text-emerald-700">
+                  <Check className="h-3 w-3" /> {sweep.newCount ?? 0} new ·{' '}
+                  {sweep.existingCount ?? 0} already known
+                </span>
+              ) : null}
+              {sweep.status === 'error' && sweep.error ? (
+                <span className="text-rose-600">{sweep.error}</span>
+              ) : null}
+            </div>
+            {sweep.warnings.length > 0 && sweep.status === 'done' ? (
+              <p className="text-[10px] text-ink-400">
+                {sweep.warnings.length} check{sweep.warnings.length === 1 ? '' : 's'} skipped (rate
+                limit or no results).
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        </Card>
+      ) : null}
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-xs font-semibold text-ink-800">
@@ -740,6 +897,17 @@ export function DiscoveryPage() {
           <Globe className="h-3 w-3" /> OpenStreetMap · venues
         </span>
       </div>
+
+      <ConfirmDialog
+        open={sweepConfirmOpen}
+        onClose={() => setSweepConfirmOpen(false)}
+        onConfirm={() => void startSweep()}
+        title={`Run a full ${defaultSweepCity} sweep?`}
+        description={`This checks every ${defaultSweepCity} neighbourhood plus key categories and known chains. It spends roughly 40–50 SerpAPI searches, runs in the background for a few minutes, and stores everything it finds. Filters stay free afterwards.`}
+        confirmLabel="Start sweep"
+        tone="primary"
+        loading={sweepStarting}
+      />
 
       <RestaurantDetailModal
         restaurant={detail}

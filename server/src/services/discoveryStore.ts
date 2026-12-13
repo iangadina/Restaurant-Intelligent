@@ -51,6 +51,7 @@ export async function storeDiscoveredRestaurants(
             isDemo: restaurant.isDemo,
             description: restaurant.description,
             placeId: restaurant.placeId,
+            discoveryArea: restaurant.discoveryArea,
             lastSeenAt: checkedAt,
           },
           $setOnInsert: { discoveredAt: restaurant.discoveredAt },

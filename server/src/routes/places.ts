@@ -3,13 +3,14 @@ import type { City, DiscoveryFilters, DiscoveryResult, Restaurant, RestaurantCat
 import { CITIES } from '../types';
 import { config } from '../config/env';
 import { sampleRestaurants } from '../data/restaurants';
-import { badGateway } from '../lib/errors';
-import { categoryFromText, isFoodVenue } from '../lib/restaurantMapping';
+import { badGateway, badRequest, notFound } from '../lib/errors';
+import { categoryFromText, isClearlyNonFoodVenue, isFoodVenue } from '../lib/restaurantMapping';
 import { toRestaurant as serializeRestaurant } from '../lib/serialize';
 import { asyncHandler } from '../lib/validate';
 import { RestaurantModel } from '../models/Restaurant';
 import { mapSerpApiRestaurant, searchSerpApiLocal } from '../services/serpApiService';
 import { storeDiscoveredRestaurants, type DiscoveryPersistence } from '../services/discoveryStore';
+import { getDiscoverySweep, startDiscoverySweep } from '../services/discoverySweep';
 
 export const placesRouter = Router();
 
@@ -71,28 +72,36 @@ const STORED_STOP_WORDS = new Set([
   'with',
 ]);
 
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    // Keep apostrophes inside names glued together: "Galito's" -> "galitos".
+    .replace(/['\u2018\u2019\u02bc`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 function storedQueryTokens(filters: DiscoveryFilters): string[] {
   const base = filters.query?.trim();
   if (!base) return [];
-  return base
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
+  return normalizeSearchText(base)
+    .split(' ')
     .filter((token) => token.length > 2 && !STORED_STOP_WORDS.has(token));
 }
 
 function matchesStoredQuery(restaurant: Restaurant, filters: DiscoveryFilters): boolean {
   const tokens = storedQueryTokens(filters);
   if (tokens.length === 0) return true;
-  const haystack = [
-    restaurant.name,
-    restaurant.category,
-    restaurant.city,
-    restaurant.area,
-    restaurant.address,
-    restaurant.description ?? '',
-  ]
-    .join(' ')
-    .toLowerCase();
+  const haystack = normalizeSearchText(
+    [
+      restaurant.name,
+      restaurant.category,
+      restaurant.city,
+      restaurant.area,
+      restaurant.address,
+      restaurant.description ?? '',
+    ].join(' '),
+  );
   return tokens.every((token) => haystack.includes(token));
 }
 
@@ -120,8 +129,11 @@ async function searchStored(filters: DiscoveryFilters): Promise<Restaurant[]> {
   const docs = await RestaurantModel.find(query).lean();
   const base = docs
     .map((doc) => serializeRestaurant(doc))
-    .filter((restaurant) =>
-      isFoodVenue({ name: restaurant.name, description: restaurant.description }),
+    // Live venues are already filtered when they are stored. Re-check legacy
+    // rows leniently so a saved venue never disappears from filtered views.
+    .filter(
+      (restaurant) =>
+        !isClearlyNonFoodVenue({ name: restaurant.name, description: restaurant.description }),
     )
     .filter((restaurant) => matchesStoredQuery(restaurant, filters))
     .filter((restaurant) =>
@@ -289,7 +301,21 @@ async function searchGoogle(filters: DiscoveryFilters): Promise<LiveSearchPayloa
 async function searchSerp(filters: DiscoveryFilters): Promise<LiveSearchPayload> {
   const started = Date.now();
   const fallbackCity = toCity(filters.city === 'All' ? undefined : filters.city, 'Nairobi');
-  const results = await searchSerpApiLocal(normalizeQuery(filters), config.serpApiMaxResults);
+  const query = normalizeQuery(filters);
+
+  const run = () => searchSerpApiLocal(query, config.serpApiMaxResults);
+  let results: Awaited<ReturnType<typeof searchSerpApiLocal>>;
+  try {
+    results = await run();
+  } catch (error) {
+    // Google Maps sometimes returns "Failed to retrieve maps results" for a
+    // valid query. One retry recovers most of these without hiding a real
+    // outage (a second failure still surfaces to the client).
+    const message = error instanceof Error ? error.message : '';
+    if (!/Failed to retrieve maps results|took too long/i.test(message)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    results = await run();
+  }
 
   const restaurants = results
     .map((result) => mapSerpApiRestaurant(result, fallbackCity))
@@ -306,19 +332,18 @@ async function searchSerp(filters: DiscoveryFilters): Promise<LiveSearchPayload>
 
 function matchesQuery(restaurant: Restaurant, query: string): boolean {
   if (!query.trim()) return true;
-  const haystack = [
-    restaurant.name,
-    restaurant.category,
-    restaurant.city,
-    restaurant.area,
-    restaurant.address,
-    restaurant.description ?? '',
-  ]
-    .join(' ')
-    .toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
+  const haystack = normalizeSearchText(
+    [
+      restaurant.name,
+      restaurant.category,
+      restaurant.city,
+      restaurant.area,
+      restaurant.address,
+      restaurant.description ?? '',
+    ].join(' '),
+  );
+  return normalizeSearchText(query)
+    .split(' ')
     .filter(Boolean)
     .every((token) => haystack.includes(token));
 }
@@ -400,8 +425,32 @@ placesRouter.get('/status', (_req, res) => {
     provider,
     googlePlaces: Boolean(config.googlePlacesApiKey),
     serpApi: Boolean(config.serpApiKey),
+    sweep: Boolean(config.serpApiKey),
   });
 });
+
+placesRouter.post(
+  '/sweep',
+  asyncHandler(async (req, res) => {
+    const city = req.body?.city;
+    if (typeof city !== 'string' || !(CITIES as readonly string[]).includes(city)) {
+      throw badRequest(`city must be one of: ${CITIES.join(', ')}`);
+    }
+    if (!config.serpApiKey) {
+      throw badGateway('Full-city discovery sweep requires SERPAPI_API_KEY on the API server.');
+    }
+    res.status(202).json(startDiscoverySweep(city as City));
+  }),
+);
+
+placesRouter.get(
+  '/sweep/:id',
+  asyncHandler(async (req, res) => {
+    const sweep = getDiscoverySweep(req.params.id);
+    if (!sweep) throw notFound('That discovery sweep has expired. Start a new one.');
+    res.json(sweep);
+  }),
+);
 
 placesRouter.post(
   '/search',
@@ -437,19 +486,24 @@ placesRouter.post(
     // search spends a SerpAPI request.
     if (!refresh) {
       const stored = await searchStored(filters);
+      const city = filters.city ?? 'All';
+      const emptyNote =
+        city !== 'All' && stored.length === 0
+          ? `No stored venues match these filters in ${city}. Try "All Kenya", type a venue name and press Search, or run a full city sweep.`
+          : 'No stored venues match these filters. Press Search to check SerpAPI.';
       res.json({
         restaurants: stored,
         meta: {
           provider: providerFromRestaurants(stored),
           query: filters.query ?? '',
-          city: filters.city ?? 'All',
+          city,
           durationMs: Date.now() - started,
           isDemo: false,
           stored: true,
           note:
             stored.length > 0
               ? 'Showing venues already stored from earlier live searches. Press Search to check SerpAPI for new venues.'
-              : 'No stored venues match these filters. Press Search to check SerpAPI.',
+              : emptyNote,
         },
       } satisfies DiscoveryResult);
       return;

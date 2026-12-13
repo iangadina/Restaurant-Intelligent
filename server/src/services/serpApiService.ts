@@ -1,4 +1,5 @@
 import { config } from '../config/env';
+import { areaFromAddress } from '../data/discoveryAreas';
 import {
   cityFromAddress,
   categoryFromText,
@@ -99,10 +100,18 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
-function parseLocalResult(raw: Record<string, unknown>): SerpApiLocalResult | null {
+export function parseSerpApiLocalResult(
+  raw: Record<string, unknown>,
+): SerpApiLocalResult | null {
   const title = stringValue(raw.title);
   if (!title) return null;
   const coords = (raw.gps_coordinates ?? {}) as Record<string, unknown>;
+  // SerpAPI sometimes sends `type` as a string and sometimes as an array of
+  // categories. Reading only the string form silently dropped venues such as
+  // "Second Cup" whose type arrived as ["Cafe"].
+  const typeList = Array.isArray(raw.type) ? stringList(raw.type) : [];
+  const declaredTypes = stringList(raw.types);
+  const types = [...new Set([...typeList, ...declaredTypes])];
   return {
     title,
     rating: numberValue(raw.rating),
@@ -111,8 +120,8 @@ function parseLocalResult(raw: Record<string, unknown>): SerpApiLocalResult | nu
     phone: stringValue(raw.phone),
     website: stringValue(raw.website),
     placeId: stringValue(raw.place_id),
-    type: stringValue(raw.type),
-    types: stringList(raw.types),
+    type: stringValue(raw.type) ?? typeList[0],
+    types,
     price: stringValue(raw.price),
     description: stringValue(raw.description),
     latitude: numberValue(coords.latitude),
@@ -133,7 +142,7 @@ function resultsFromPayload(
 ): SerpApiLocalResult[] {
   const raw = payload.local_results ?? (includePlaceResult && payload.place_results ? [payload.place_results] : []);
   return raw
-    .map(parseLocalResult)
+    .map(parseSerpApiLocalResult)
     .filter((result): result is SerpApiLocalResult => Boolean(result));
 }
 
@@ -267,7 +276,7 @@ export function mapSerpApiRestaurant(
       [result.type, ...(result.types ?? []), result.title].filter(Boolean).join(' '),
     ),
     city: cityFromAddress(address, fallbackCity),
-    area: '',
+    area: areaFromAddress(address),
     address,
     lat: result.latitude,
     lng: result.longitude,
