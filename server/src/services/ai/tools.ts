@@ -4,7 +4,7 @@ import type { AiToolDefinition } from './types';
 import { CITIES, LEAD_STATUSES, RESTAURANT_CATEGORIES, scoreForLead } from '../leadService';
 import { getWorkspaceSettings } from '../settingsService';
 import { getAnalyticsSummary } from '../analyticsService';
-import { fetchWebsitePreview, researchVenue } from '../researchService';
+import { fetchWebsitePreview, findVenueEmails, researchVenue } from '../researchService';
 import { isSerpApiConfigured, searchSerpApiWeb } from '../serpApiService';
 import { createPendingAction, type PendingAction, type PendingTool } from './pending';
 import { toLead } from '../../lib/serialize';
@@ -156,6 +156,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
           website: { type: 'string' },
           status: { type: 'string', enum: [...LEAD_STATUSES] },
           note: { type: 'string', description: 'Optional first note.' },
+          sourceUrl: { type: 'string', description: 'Public page where this venue was found, when it came from a web search.' },
         },
       },
     },
@@ -225,6 +226,129 @@ export const AI_TOOLS: AiToolDefinition[] = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'find_lead_emails',
+      description:
+        'Search public venue websites and the web for business email addresses for up to five leads. Read-only: returns candidates with the source URL and confidence, but saves nothing. Use save_lead_emails to propose saving the ones the owner should keep. May use SerpAPI web search credits.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadIds: {
+            type: 'array',
+            items: { type: 'string' },
+            maxItems: 5,
+            description: 'Specific lead ids. Omit to select leads by city/status/query.',
+          },
+          city: { type: 'string', enum: [...CITIES] },
+          status: { type: 'string', enum: [...LEAD_STATUSES] },
+          query: { type: 'string', description: 'Optional text match on lead name or area.' },
+          onlyMissing: {
+            type: 'boolean',
+            description: 'Only check leads without an email. Default true.',
+          },
+          limit: { type: 'integer', minimum: 1, maximum: 5, description: 'Maximum leads. Default 3.' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_lead_emails',
+      description:
+        'Propose saving one or more discovered email addresses to leads. Queues ONE bulk confirmation for all of them; nothing is saved until confirmed. Include the source URL for every address.',
+      parameters: {
+        type: 'object',
+        properties: {
+          emails: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 15,
+            items: {
+              type: 'object',
+              properties: {
+                leadId: { type: 'string' },
+                email: { type: 'string' },
+                source: { type: 'string', description: 'URL where the email was published.' },
+              },
+              required: ['leadId', 'email'],
+            },
+          },
+        },
+        required: ['emails'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'update_lead_contact',
+      description:
+        'Propose changing a lead’s contact details (phone, email, website, address, area or category). Queues a confirmation; nothing changes until confirmed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadId: { type: 'string' },
+          phone: { type: 'string' },
+          email: { type: 'string' },
+          website: { type: 'string' },
+          address: { type: 'string' },
+          area: { type: 'string' },
+          category: { type: 'string', enum: [...RESTAURANT_CATEGORIES] },
+        },
+        required: ['leadId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_research_to_lead',
+      description:
+        'Research a lead from its public website and Google Places, then propose saving the findings (summary, hours, menu, sources) to the lead. Queues a confirmation; nothing is saved until confirmed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadId: { type: 'string' },
+          force: { type: 'boolean', description: 'Bypass the 24-hour research cache.' },
+        },
+        required: ['leadId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_lead',
+      description:
+        'Propose permanently deleting a lead and its notes/activity. Queues a confirmation with a clear warning; this cannot be undone. Only use when the owner explicitly asks to delete a specific lead.',
+      parameters: {
+        type: 'object',
+        properties: { leadId: { type: 'string' } },
+        required: ['leadId'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'prepare_email',
+      description:
+        'Propose an email draft for a lead. Queues a confirmation that saves the draft to the lead and returns a mailto link. Email sending is not connected yet, so never claim the email was sent.',
+      parameters: {
+        type: 'object',
+        properties: {
+          leadId: { type: 'string' },
+          to: { type: 'string', description: 'Recipient address. Defaults to the lead email.' },
+          subject: { type: 'string', maxLength: 200 },
+          body: { type: 'string', maxLength: 6000 },
+        },
+        required: ['leadId', 'subject', 'body'],
+      },
+    },
+  },
 ];
 
 export const TOOL_LABELS: Record<string, string> = {
@@ -241,6 +365,13 @@ export const TOOL_LABELS: Record<string, string> = {
   add_note: 'Preparing a note',
   log_contact: 'Preparing a contact log',
   bulk_update_status: 'Preparing a bulk update',
+  find_lead_emails: 'Searching for contact emails',
+  save_lead_emails: 'Preparing email updates',
+  update_lead_contact: 'Preparing contact changes',
+  save_research_to_lead: 'Researching the venue',
+  save_research: 'Preparing research to save',
+  delete_lead: 'Preparing a deletion',
+  prepare_email: 'Preparing an email draft',
 };
 
 const MUTATING_TOOLS = new Set<PendingTool>([
@@ -249,6 +380,11 @@ const MUTATING_TOOLS = new Set<PendingTool>([
   'add_note',
   'log_contact',
   'bulk_update_status',
+  'update_lead_contact',
+  'save_lead_emails',
+  'save_research',
+  'delete_lead',
+  'prepare_email',
 ]);
 
 function json(payload: unknown): string {
@@ -280,6 +416,15 @@ function readString(value: unknown, max = 500): string | undefined {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
   return trimmed.slice(0, max);
+}
+
+function readEmail(value: unknown): string | undefined {
+  const email = readString(value, 160)?.toLowerCase();
+  if (!email) return undefined;
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) {
+    throw new Error('That email address is not valid.');
+  }
+  return email;
 }
 
 function readEnum<T extends readonly string[]>(
@@ -439,6 +584,7 @@ async function listLeads(args: Record<string, unknown>): Promise<ToolOutcome> {
       rating: lead.rating,
       reviewCount: lead.reviewCount,
       phone: lead.phone ?? null,
+      email: lead.email ?? null,
       lastContactedAt: lead.lastContactedAt ?? null,
     };
   });
@@ -628,13 +774,19 @@ async function createLead(args: Record<string, unknown>): Promise<ToolOutcome> {
     : null;
 
   const name = readString(args.name, 160) ?? restaurant?.name;
-  const address = readString(args.address, 300) ?? restaurant?.address;
+  const area = readString(args.area, 120) ?? restaurant?.area;
   const city = readEnum(args.city, CITIES, 'city') ?? restaurant?.city;
+  const address =
+    readString(args.address, 300) ??
+    restaurant?.address ??
+    (area && city ? `${area}, ${city}` : city);
   const category =
-    readEnum(args.category, RESTAURANT_CATEGORIES, 'category') ?? restaurant?.category;
+    readEnum(args.category, RESTAURANT_CATEGORIES, 'category') ??
+    restaurant?.category ??
+    'Family';
 
   if (!name) throw new Error('name is required to create a lead.');
-  if (!address) throw new Error('address is required to create a lead.');
+  if (!address) throw new Error('An address or city is required to create a lead.');
   if (!city) throw new Error('city is required to create a lead.');
   if (!category) throw new Error('category is required to create a lead.');
 
@@ -662,9 +814,9 @@ async function createLead(args: Record<string, unknown>): Promise<ToolOutcome> {
       category,
       address,
       city,
-      area: readString(args.area, 120) ?? restaurant?.area ?? null,
+      area: area ?? null,
       phone: readString(args.phone, 60) ?? restaurant?.phone ?? null,
-      email: readString(args.email, 160) ?? restaurant?.email ?? null,
+      email: readEmail(args.email) ?? restaurant?.email ?? null,
       website: readString(args.website, 300) ?? restaurant?.website ?? null,
       lat: restaurant?.lat ?? 0,
       lng: restaurant?.lng ?? 0,
@@ -672,6 +824,7 @@ async function createLead(args: Record<string, unknown>): Promise<ToolOutcome> {
       reviewCount: restaurant?.reviewCount ?? 0,
       status,
       note: readString(args.note, 2000) ?? null,
+      sourceUrl: readString(args.sourceUrl, 400) ?? null,
     },
     { name, city, category, status, phone: restaurant?.phone ?? null },
   );
@@ -761,6 +914,243 @@ async function bulkUpdateStatus(args: Record<string, unknown>): Promise<ToolOutc
   );
 }
 
+async function findLeadEmails(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadIds = readStringArray(args.leadIds, 5);
+  const onlyMissing = args.onlyMissing !== false;
+  const limit = Math.round(readNumber(args.limit, 'limit', 1, 5) ?? 3);
+
+  const filter: Record<string, unknown> = {};
+  if (leadIds.length > 0) filter.id = { $in: leadIds };
+  const city = readEnum(args.city, CITIES, 'city');
+  if (city) filter.city = city;
+  const status = readEnum(args.status, LEAD_STATUSES, 'status');
+  if (status) filter.status = status;
+  const query = readString(args.query, 120);
+  if (query) {
+    const pattern = new RegExp(escapeRegex(query), 'i');
+    filter.$or = [{ name: pattern }, { area: pattern }, { address: pattern }];
+  }
+
+  const docs = await LeadModel.find(filter).sort({ score: -1 }).limit(limit * 3).lean();
+  const selected = docs
+    .filter((doc) => !onlyMissing || !doc.email)
+    .slice(0, limit);
+
+  if (selected.length === 0) {
+    return {
+      content: json({
+        summary: onlyMissing
+          ? 'Every matching lead already has an email address.'
+          : 'No leads matched that selection.',
+      }),
+    };
+  }
+
+  const leads = [];
+  let candidateCount = 0;
+  for (const doc of selected) {
+    const candidates = await findVenueEmails({
+      name: doc.name,
+      city: doc.city,
+      website: doc.website ?? undefined,
+    });
+    candidateCount += candidates.length;
+    leads.push({
+      leadId: doc.id,
+      leadName: doc.name,
+      city: doc.city,
+      currentEmail: doc.email ?? null,
+      candidates,
+    });
+  }
+
+  return {
+    content: json({
+      summary:
+        candidateCount === 0
+          ? `No public email found for ${selected.length} lead${selected.length === 1 ? '' : 's'}.`
+          : `Found ${candidateCount} email candidate${candidateCount === 1 ? '' : 's'} across ${selected.length} lead${selected.length === 1 ? '' : 's'}.`,
+      count: candidateCount,
+      leads,
+      instruction:
+        'Nothing was saved. Choose the best candidate per lead and call save_lead_emails with the leadId, email and source URL.',
+    }),
+  };
+}
+
+async function saveLeadEmails(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const raw = Array.isArray(args.emails) ? args.emails.slice(0, 15) : [];
+  const entries = raw.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const entry = item as Record<string, unknown>;
+    const leadId = readString(entry.leadId, 80);
+    const email = readEmail(entry.email);
+    if (!leadId || !email) return [];
+    return [{ leadId, email, source: readString(entry.source, 400) ?? null }];
+  });
+  if (entries.length === 0) throw new Error('No valid email addresses were included.');
+
+  const docs = await LeadModel.find({ id: { $in: entries.map((entry) => entry.leadId) } })
+    .select('id name email')
+    .lean();
+  const nameById = new Map(docs.map((doc) => [String(doc.id), String(doc.name)]));
+  const currentById = new Map(docs.map((doc) => [String(doc.id), doc.email ?? null]));
+
+  const changed = entries.filter(
+    (entry) => nameById.has(entry.leadId) && currentById.get(entry.leadId) !== entry.email,
+  );
+  if (changed.length === 0) {
+    return {
+      content: json({ summary: 'Those leads already have those email addresses.' }),
+    };
+  }
+
+  const names = [...new Set(changed.map((entry) => nameById.get(entry.leadId) ?? 'Lead'))];
+  return queueAction(
+    'save_lead_emails',
+    `Save ${changed.length} email address${changed.length === 1 ? '' : 'es'} for ${names.length} lead${names.length === 1 ? '' : 's'}`,
+    { emails: changed },
+    {
+      leads: names,
+      changes: changed
+        .map((entry) => `${nameById.get(entry.leadId) ?? 'Lead'} — ${entry.email}`)
+        .join('\n'),
+    },
+  );
+}
+
+async function updateLeadContact(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  if (!leadId) throw new Error('leadId is required.');
+
+  const phone = readString(args.phone, 60);
+  const email = readEmail(args.email);
+  const rawWebsite = readString(args.website, 300);
+  const website = rawWebsite
+    ? /^https?:\/\//i.test(rawWebsite)
+      ? rawWebsite
+      : `https://${rawWebsite}`
+    : undefined;
+  const address = readString(args.address, 300);
+  const area = readString(args.area, 120);
+  const category = readEnum(args.category, RESTAURANT_CATEGORIES, 'category');
+  const fields = { phone, email, website, address, area, category };
+  if (Object.values(fields).every((value) => value === undefined)) {
+    throw new Error('Provide at least one contact field to change.');
+  }
+
+  const lead = await LeadModel.findOne({ id: leadId }).lean();
+  if (!lead) throw new Error(`No lead found with id ${leadId}.`);
+
+  const changes: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined && value !== (lead as Record<string, unknown>)[key]) {
+      changes[key] = value;
+    }
+  }
+  if (Object.keys(changes).length === 0) {
+    return {
+      content: json({ summary: `${lead.name} already has those details.` }),
+    };
+  }
+
+  return queueAction(
+    'update_lead_contact',
+    `Update contact details for ${lead.name}`,
+    { leadId, ...changes },
+    { leadName: lead.name, ...changes },
+  );
+}
+
+async function saveResearchToLead(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  if (!leadId) throw new Error('leadId is required.');
+  const lead = await LeadModel.findOne({ id: leadId }).lean();
+  if (!lead) throw new Error(`No lead found with id ${leadId}.`);
+
+  const restaurant = lead.restaurantId
+    ? await RestaurantModel.findOne({ id: lead.restaurantId }).lean()
+    : null;
+
+  const research = await researchVenue({
+    name: lead.name,
+    city: lead.city,
+    area: lead.area ?? restaurant?.area ?? undefined,
+    address: lead.address ?? restaurant?.address ?? undefined,
+    phone: lead.phone ?? restaurant?.phone ?? undefined,
+    website: lead.website ?? restaurant?.website ?? undefined,
+    placeId: restaurant?.placeId ?? undefined,
+    force: args.force === true,
+  });
+
+  if (!research.summary && research.sources.length === 0) {
+    return {
+      content: json({
+        summary: `No public research was found for ${lead.name}. Nothing was queued.`,
+        warnings: research.warnings,
+      }),
+    };
+  }
+
+  return queueAction(
+    'save_research',
+    `Save web research for ${lead.name}`,
+    { leadId, research },
+    {
+      leadName: lead.name,
+      summary: research.summary.slice(0, 260),
+      sources: research.sources.length,
+      warnings: research.warnings.slice(0, 3),
+    },
+  );
+}
+
+async function deleteLeadTool(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  if (!leadId) throw new Error('leadId is required.');
+  const lead = await LeadModel.findOne({ id: leadId }).lean();
+  if (!lead) throw new Error(`No lead found with id ${leadId}.`);
+
+  return queueAction(
+    'delete_lead',
+    `Permanently delete ${lead.name}`,
+    { leadId },
+    {
+      leadName: lead.name,
+      city: lead.city,
+      status: lead.status,
+      warning: 'This removes the lead, notes and activity. It cannot be undone.',
+    },
+  );
+}
+
+async function prepareEmailTool(args: Record<string, unknown>): Promise<ToolOutcome> {
+  const leadId = readString(args.leadId, 80);
+  const subject = readString(args.subject, 200);
+  const body = readString(args.body, 6000);
+  if (!leadId) throw new Error('leadId is required.');
+  if (!subject) throw new Error('subject is required.');
+  if (!body) throw new Error('body is required.');
+
+  const lead = await LeadModel.findOne({ id: leadId }).lean();
+  if (!lead) throw new Error(`No lead found with id ${leadId}.`);
+  const to = readEmail(args.to) ?? lead.email;
+  if (!to) throw new Error('This lead has no email address. Add one first or pass a recipient.');
+
+  return queueAction(
+    'prepare_email',
+    `Prepare an email to ${lead.name}`,
+    { leadId, to, subject, body },
+    {
+      leadName: lead.name,
+      to,
+      subject,
+      body: body.slice(0, 500),
+      note: 'Sending is not connected yet. Confirming saves the draft to the lead.',
+    },
+  );
+}
+
 export async function executeTool(name: string, rawArgs: string): Promise<ToolOutcome> {
   let args: Record<string, unknown>;
   try {
@@ -797,6 +1187,18 @@ export async function executeTool(name: string, rawArgs: string): Promise<ToolOu
         return await logContact(args);
       case 'bulk_update_status':
         return await bulkUpdateStatus(args);
+      case 'find_lead_emails':
+        return await findLeadEmails(args);
+      case 'save_lead_emails':
+        return await saveLeadEmails(args);
+      case 'update_lead_contact':
+        return await updateLeadContact(args);
+      case 'save_research_to_lead':
+        return await saveResearchToLead(args);
+      case 'delete_lead':
+        return await deleteLeadTool(args);
+      case 'prepare_email':
+        return await prepareEmailTool(args);
       default:
         return {
           content: errorContent(

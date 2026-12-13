@@ -44,6 +44,8 @@ export interface ConfirmedAction {
   summary: string;
   leads: Lead[];
   createdLeadId?: string;
+  deletedLeadIds?: string[];
+  mailtoUrl?: string;
 }
 
 export interface AiTestResult {

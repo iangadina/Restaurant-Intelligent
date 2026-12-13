@@ -1117,6 +1117,168 @@ export interface WebsitePreview {
 }
 
 /** Reads a single public page for the copilot's fetch_website tool. */
+/* -------------------------------------------------------------------------- */
+/* Contact email discovery                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface FoundEmail {
+  email: string;
+  sourceUrl: string;
+  sourceTitle?: string;
+  /** High when the email domain matches the page that published it. */
+  confidence: 'high' | 'medium';
+}
+
+const EMAIL_PATTERN = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+const ROLE_PREFIX = /^(info|hello|contact|reservations?|booking|orders?|sales|admin|manager|events?|enquiries|inquiries|customer)@/i;
+const NOISY_EMAIL = /(example\.(com|org|net)|sentry|wixpress|domain\.com|email\.com|yourdomain|@2x|\.(png|jpe?g|gif|webp|svg|css|js)$)/i;
+const SOCIAL_OR_AGGREGATOR =
+  /(facebook\.com|instagram\.com|twitter\.com|x\.com|tiktok\.com|linkedin\.com|youtube\.com|tripadvisor\.|yelp\.|wikipedia\.org)/i;
+
+function normalizeEmail(value: string): string | undefined {
+  const email = value.trim().replace(/^mailto:/i, '').split(/[?#]/)[0]?.toLowerCase();
+  if (!email || email.length > 160) return undefined;
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return undefined;
+  if (NOISY_EMAIL.test(email)) return undefined;
+  if (email.includes('..') || email.startsWith('.') || email.includes('.@')) return undefined;
+  return email;
+}
+
+function emailDomain(email: string): string {
+  return email.split('@')[1]?.replace(/^www\./, '') ?? '';
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/** Pure helper used by tests and the website crawler. */
+export function extractEmailsFromHtml(html: string, sourceUrl: string, title?: string): FoundEmail[] {
+  const sourceHost = hostOf(sourceUrl);
+  const matches = new Set<string>();
+
+  for (const match of html.matchAll(/mailto:([^"'?<>\s]+)/gi)) {
+    try {
+      matches.add(decodeURIComponent(match[1]));
+    } catch {
+      matches.add(match[1]);
+    }
+  }
+  for (const match of html.matchAll(EMAIL_PATTERN)) matches.add(match[0]);
+
+  const seen = new Set<string>();
+  const found: FoundEmail[] = [];
+  for (const raw of matches) {
+    const email = normalizeEmail(raw);
+    if (!email || seen.has(email)) continue;
+    seen.add(email);
+    found.push({
+      email,
+      sourceUrl,
+      sourceTitle: title,
+      confidence: emailDomain(email) === sourceHost ? 'high' : 'medium',
+    });
+  }
+  return found;
+}
+
+function rankEmails(emails: FoundEmail[]): FoundEmail[] {
+  return [...emails].sort((a, b) => {
+    if (a.confidence !== b.confidence) return a.confidence === 'high' ? -1 : 1;
+    const aRole = ROLE_PREFIX.test(a.email) ? 0 : 1;
+    const bRole = ROLE_PREFIX.test(b.email) ? 0 : 1;
+    return aRole - bRole || a.email.localeCompare(b.email);
+  });
+}
+
+function contactPageLinks(html: string, baseUrl: string): string[] {
+  const doc = extractHtml(html, baseUrl);
+  const links: string[] = [];
+  for (const link of doc.links) {
+    if (!/(contact|about|reach|connect|reservation|booking|info)/i.test(`${link.href} ${link.text}`)) {
+      continue;
+    }
+    try {
+      const url = new URL(link.href, baseUrl);
+      if (url.origin === new URL(baseUrl).origin && !links.includes(url.toString())) {
+        links.push(url.toString());
+      }
+    } catch {
+      // Ignore malformed links.
+    }
+  }
+  return links.slice(0, 2);
+}
+
+/**
+ * Finds public email addresses for a venue. Tries the official website first,
+ * including contact/about pages, then falls back to a web search when needed.
+ * Every candidate keeps the URL where it was published.
+ */
+export async function findVenueEmails(input: {
+  name: string;
+  city?: string;
+  website?: string;
+}): Promise<FoundEmail[]> {
+  const website = normalizeWebsite(input.website);
+  const results: FoundEmail[] = [];
+  const fetched = new Set<string>();
+
+  const readPage = async (url: string): Promise<FoundEmail[]> => {
+    if (fetched.has(url) || fetched.size >= 5) return [];
+    fetched.add(url);
+    try {
+      const page = await fetchPage(url);
+      return extractEmailsFromHtml(page.html, page.finalUrl);
+    } catch {
+      return [];
+    }
+  };
+
+  if (website) {
+    try {
+      const home = await fetchPage(website);
+      fetched.add(website);
+      results.push(...extractEmailsFromHtml(home.html, home.finalUrl, 'Venue website'));
+      for (const link of contactPageLinks(home.html, home.finalUrl)) {
+        results.push(...(await readPage(link)));
+      }
+    } catch {
+      // Fall through to web search.
+    }
+  }
+
+  if (results.length === 0 && config.serpApiKey) {
+    const query = [input.name, input.city, 'email contact'].filter(Boolean).join(' ');
+    try {
+      const webResults = await searchSerpApiWeb(query, 6);
+      for (const result of webResults) {
+        if (SOCIAL_OR_AGGREGATOR.test(result.url)) continue;
+        results.push(
+          ...extractEmailsFromHtml(result.snippet, result.url, result.title),
+        );
+      }
+      for (const result of webResults
+        .filter((item) => !SOCIAL_OR_AGGREGATOR.test(item.url))
+        .slice(0, 3)) {
+        results.push(...(await readPage(result.url)));
+      }
+    } catch {
+      // A failed web search should not break the tool call.
+    }
+  }
+
+  const deduped = new Map<string, FoundEmail>();
+  for (const candidate of rankEmails(results)) {
+    if (!deduped.has(candidate.email)) deduped.set(candidate.email, candidate);
+  }
+  return [...deduped.values()].slice(0, 6);
+}
+
 export async function fetchWebsitePreview(rawUrl: string): Promise<WebsitePreview> {
   const target = normalizeWebsite(rawUrl);
   if (!target) throw new Error('That is not a valid web address.');

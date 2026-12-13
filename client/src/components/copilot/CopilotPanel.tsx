@@ -4,8 +4,11 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  History,
   Loader2,
+  Mail,
   MessageSquare,
+  Plus,
   Send,
   Settings2,
   Sparkles,
@@ -28,15 +31,21 @@ export function CopilotPanel() {
     open,
     closePanel,
     messages,
+    chatList,
+    activeChatId,
+    activeChatTitle,
+    newChat,
+    selectChat,
+    deleteChat,
     sending,
     send,
     config,
     confirmAction,
     cancelAction,
-    clearHistory,
     busyActionId,
   } = useCopilot();
   const [draft, setDraft] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
@@ -46,6 +55,11 @@ export function CopilotPanel() {
     const timer = window.setTimeout(() => inputRef.current?.focus(), 80);
     return () => window.clearTimeout(timer);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setHistoryOpen(false);
+  }, [open, activeChatId]);
 
   useEffect(() => {
     if (!open) return;
@@ -82,8 +96,8 @@ export function CopilotPanel() {
         className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[430px] flex-col border-l border-ink-200 bg-white shadow-[-24px_0_60px_-30px_rgba(15,23,42,0.35)]"
       >
         <header className="flex items-start justify-between gap-3 border-b border-ink-100 px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-ink-950 text-white">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink-950 text-white">
               <Sparkles className="h-4 w-4" />
               <span
                 className={cn(
@@ -92,20 +106,38 @@ export function CopilotPanel() {
                 )}
               />
             </span>
-            <div>
+            <div className="min-w-0">
               <p className="font-display text-sm font-bold text-ink-950">Copilot</p>
-              <p className="text-[10px] font-medium text-ink-400">{providerLabel}</p>
+              <p
+                className="max-w-[190px] truncate text-[10px] font-medium text-ink-500"
+                title={providerLabel}
+              >
+                {activeChatTitle}
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              onClick={clearHistory}
-              title="Clear conversation"
-              aria-label="Clear conversation"
+              onClick={newChat}
+              title="New chat"
+              aria-label="New chat"
               className="rounded-lg p-2 text-ink-400 transition hover:bg-ink-50 hover:text-ink-700"
             >
-              <Trash2 className="h-4 w-4" />
+              <Plus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((value) => !value)}
+              title="Chat history"
+              aria-label="Chat history"
+              aria-expanded={historyOpen}
+              className={cn(
+                'rounded-lg p-2 transition hover:bg-ink-50 hover:text-ink-700',
+                historyOpen ? 'bg-ink-100 text-ink-800' : 'text-ink-400',
+              )}
+            >
+              <History className="h-4 w-4" />
             </button>
             <button
               type="button"
@@ -118,6 +150,58 @@ export function CopilotPanel() {
             </button>
           </div>
         </header>
+
+        {historyOpen ? (
+          <div className="absolute inset-x-3 top-[68px] z-20 rounded-xl border border-ink-200 bg-white p-1.5 shadow-float">
+            <div className="flex items-center justify-between px-1.5 pb-1.5 pt-1">
+              <p className="text-[9px] font-bold uppercase tracking-widest text-ink-400">
+                Chats
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  newChat();
+                  setHistoryOpen(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-brand-700 hover:bg-brand-50"
+              >
+                <Plus className="h-3 w-3" /> New
+              </button>
+            </div>
+            <div className="max-h-[280px] space-y-0.5 overflow-y-auto">
+              {chatList.map((chat) => (
+                <div
+                  key={chat.id}
+                  className={cn(
+                    'group flex items-center gap-1 rounded-lg',
+                    chat.id === activeChatId ? 'bg-ink-100' : 'hover:bg-ink-50',
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => selectChat(chat.id)}
+                    className="min-w-0 flex-1 px-2 py-1.5 text-left"
+                  >
+                    <p className="truncate text-[11px] font-semibold text-ink-800">{chat.title}</p>
+                    <p className="text-[9px] text-ink-400">
+                      {chat.messageCount} message{chat.messageCount === 1 ? '' : 's'} ·{' '}
+                      {new Date(chat.updatedAt).toLocaleDateString()}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteChat(chat.id)}
+                    title={`Delete ${chat.title}`}
+                    aria-label={`Delete ${chat.title}`}
+                    className="mr-1 rounded-md p-1 text-ink-300 opacity-100 transition hover:bg-rose-50 hover:text-rose-600 sm:opacity-0 sm:group-hover:opacity-100"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {config && !config.configured ? (
           <div className="border-b border-amber-200 bg-amber-50 px-4 py-3">
@@ -332,9 +416,19 @@ function PendingCard({
     return (
       <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2">
         <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-        <p className="text-[11px] leading-relaxed text-emerald-800">
-          {action.result ?? action.label}
-        </p>
+        <div className="min-w-0">
+          <p className="text-[11px] leading-relaxed text-emerald-800">
+            {action.result ?? action.label}
+          </p>
+          {action.mailtoUrl ? (
+            <a
+              href={action.mailtoUrl}
+              className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100"
+            >
+              <Mail className="h-3 w-3" /> Open email draft
+            </a>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -368,7 +462,7 @@ function PendingCard({
               <dt className="w-20 shrink-0 font-medium capitalize text-ink-500">
                 {key.replace(/([A-Z])/g, ' $1')}
               </dt>
-              <dd className="min-w-0 flex-1 break-words text-ink-700">
+              <dd className="min-w-0 flex-1 whitespace-pre-line break-words text-ink-700">
                 {Array.isArray(value) ? value.join(', ') : String(value)}
               </dd>
             </div>

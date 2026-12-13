@@ -61,6 +61,7 @@ interface AppDataContextValue {
   updateSettings: (patch: Partial<AppSettings>) => void;
   resetWorkspace: () => void;
   applyServerLeads: (leads: Lead[]) => void;
+  applyServerLeadDeletion: (leadIds: string[]) => void;
   getLeadById: (id: string) => Lead | undefined;
   getLeadForRestaurant: (restaurantId: string) => Lead | undefined;
 }
@@ -409,6 +410,15 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const applyServerLeadDeletion = useCallback((leadIds: string[]) => {
+    if (leadIds.length === 0) return;
+    const removed = new Set(leadIds);
+    setData((current) => ({
+      ...current,
+      leads: current.leads.filter((lead) => !removed.has(lead.id)),
+    }));
+  }, []);
+
   const getLeadForRestaurant = useCallback(
     (restaurantId: string) =>
       data.leads.find((lead) => lead.restaurantId === restaurantId) ??
@@ -439,6 +449,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       updateSettings,
       resetWorkspace,
       applyServerLeads,
+      applyServerLeadDeletion,
       getLeadById,
       getLeadForRestaurant,
     }),
@@ -457,6 +468,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       updateSettings,
       resetWorkspace,
       applyServerLeads,
+      applyServerLeadDeletion,
       getLeadById,
       getLeadForRestaurant,
     ],

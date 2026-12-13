@@ -112,6 +112,23 @@ describe('tool argument parsing', () => {
     expect(tool).toBeDefined();
     expect(tool?.function.parameters.required).toContain('query');
   });
+
+  it('exposes email enrichment, contact editing and deletion tools', () => {
+    const names = AI_TOOLS.map((item) => item.function.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'find_lead_emails',
+        'save_lead_emails',
+        'update_lead_contact',
+        'save_research_to_lead',
+        'delete_lead',
+        'prepare_email',
+      ]),
+    );
+
+    const saveEmails = AI_TOOLS.find((item) => item.function.name === 'save_lead_emails');
+    expect(saveEmails?.function.parameters.required).toContain('emails');
+  });
 });
 
 describe('copilot tool loop', () => {

@@ -5,7 +5,12 @@ export type PendingTool =
   | 'update_lead_status'
   | 'add_note'
   | 'log_contact'
-  | 'bulk_update_status';
+  | 'bulk_update_status'
+  | 'update_lead_contact'
+  | 'save_lead_emails'
+  | 'save_research'
+  | 'delete_lead'
+  | 'prepare_email';
 
 export interface PendingAction {
   id: string;

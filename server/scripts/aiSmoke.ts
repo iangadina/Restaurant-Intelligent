@@ -133,6 +133,100 @@ async function main(): Promise<void> {
   assert.equal(confirmed.body.leads[0]?.id, 'lead-001');
   ok('POST /api/ai/actions/:id/confirm applies a queued action');
 
+  const contactAction = createPendingAction({
+    tool: 'update_lead_contact',
+    label: 'Update contact details for lead-001',
+    args: {
+      leadId: 'lead-001',
+      email: 'info@smoke.example.com',
+      website: 'https://smoke.example.com',
+    },
+    preview: { leadId: 'lead-001', email: 'info@smoke.example.com' },
+  });
+  const contact = await json<{
+    summary: string;
+    leads: Array<{ id: string; email?: string; website?: string }>;
+  }>(`/api/ai/actions/${contactAction.id}/confirm`, { method: 'POST' });
+  assert.equal(contact.status, 200);
+  assert.equal(contact.body.leads[0]?.email, 'info@smoke.example.com');
+  assert.match(contact.body.leads[0]?.website ?? '', /smoke\.example\.com/);
+  ok('Confirmed contact edits save email and website');
+
+  const emailAction = createPendingAction({
+    tool: 'save_lead_emails',
+    label: 'Save email addresses for two leads',
+    args: {
+      emails: [
+        { leadId: 'lead-001', email: 'hello@smoke.example.com', source: 'https://smoke.example.com' },
+        { leadId: 'lead-002', email: 'orders@smoke.example.com', source: 'https://smoke.example.com/contact' },
+      ],
+    },
+    preview: { addresses: ['hello@smoke.example.com', 'orders@smoke.example.com'] },
+  });
+  const emails = await json<{ summary: string; leads: Array<{ id: string; email?: string }> }>(
+    `/api/ai/actions/${emailAction.id}/confirm`,
+    { method: 'POST' },
+  );
+  assert.equal(emails.status, 200);
+  assert.equal(emails.body.leads.length, 2);
+  assert.equal(emails.body.leads[0]?.email, 'hello@smoke.example.com');
+  ok('Confirmed bulk email enrichment saves every approved address');
+
+  const emailDraft = createPendingAction({
+    tool: 'prepare_email',
+    label: 'Prepare an email to lead-001',
+    args: {
+      leadId: 'lead-001',
+      to: 'hello@smoke.example.com',
+      subject: 'Lunch meeting',
+      body: 'Hello, could we meet next week?',
+    },
+    preview: { to: 'hello@smoke.example.com', subject: 'Lunch meeting' },
+  });
+  const draft = await json<{ summary: string; mailtoUrl?: string }>(
+    `/api/ai/actions/${emailDraft.id}/confirm`,
+    { method: 'POST' },
+  );
+  assert.equal(draft.status, 200);
+  assert.match(draft.body.mailtoUrl ?? '', /^mailto:hello@smoke\.example\.com/);
+  assert.match(draft.body.summary, /not connected yet/i);
+  ok('Confirmed email drafts return a mailto link without claiming a send');
+
+  const researchAction = createPendingAction({
+    tool: 'save_research',
+    label: 'Save web research for lead-001',
+    args: {
+      leadId: 'lead-001',
+      research: {
+        summary: 'A smoke-test research summary.',
+        highlights: ['Open for lunch'],
+        menuHighlights: [],
+        reviewHighlights: [],
+        hours: [],
+        socialLinks: [],
+        sources: [
+          {
+            title: 'Smoke site',
+            url: 'https://smoke.example.com',
+            kind: 'website',
+            fetchedAt: new Date().toISOString(),
+          },
+        ],
+        webHighlights: [],
+        fetchedAt: new Date().toISOString(),
+        warnings: [],
+      },
+    },
+    preview: { leadName: 'lead-001' },
+  });
+  const research = await json<{
+    summary: string;
+    leads: Array<{ id: string; research?: { summary: string } }>;
+  }>(`/api/ai/actions/${researchAction.id}/confirm`, { method: 'POST' });
+  assert.equal(research.status, 200);
+  assert.equal(research.body.leads[0]?.research?.summary, 'A smoke-test research summary.');
+  ok('Confirmed research actions save the research payload');
+
   const reused = await json<{ error: string }>(`/api/ai/actions/${noteAction.id}/confirm`, {
     method: 'POST',
   });
@@ -180,7 +274,20 @@ async function main(): Promise<void> {
   assert.ok((created.body.leads[0]?.score ?? 0) > 0);
   ok('Confirmed create_lead actions score the new lead');
 
-  await json(`/api/leads/${created.body.leads[0]?.id}`, { method: 'DELETE' });
+  const deleteAction = createPendingAction({
+    tool: 'delete_lead',
+    label: 'Permanently delete Smoke Test Bistro',
+    args: { leadId: created.body.leads[0]?.id },
+    preview: { leadName: 'Smoke Test Bistro' },
+  });
+  const deleted = await json<{ summary: string; deletedLeadIds?: string[] }>(
+    `/api/ai/actions/${deleteAction.id}/confirm`,
+    { method: 'POST' },
+  );
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(deleted.body.deletedLeadIds, [created.body.leads[0]?.id]);
+  ok('Confirmed delete actions remove the lead and report its id');
+
   clearPendingActions();
 
   console.log(`\nAll ${results.length} copilot checks passed.\n`);

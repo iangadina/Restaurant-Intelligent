@@ -238,16 +238,20 @@ Scores ≥ 80 are **High Potential**, ≥ 60 **Medium Potential**, otherwise **L
 
 ## AI copilot
 
-The copilot lives in a right-side panel opened with **⌘J / Ctrl+J** or the floating **Copilot** button. It is built for this single-owner workspace: the assistant can read the workspace freely, but every write is a proposal that you confirm in the panel.
+The copilot lives in a right-side panel opened with **⌘J / Ctrl+J** or the floating **Copilot** button. It is built for this single-owner workspace: the assistant can read the workspace freely, but every write is a proposal that you confirm in the panel. The header has **New chat** and a **Chat history** menu; conversations are saved locally and can be switched or deleted.
 
 **Tools**
 
 | Kind | Tools |
 | --- | --- |
-| Read | `search_venues`, `list_leads`, `get_lead`, `workspace_summary`, `analytics_summary`, `research_venue`, `fetch_website`, `search_web` |
-| Write (queued) | `create_lead`, `update_lead_status`, `add_note`, `log_contact`, `bulk_update_status` (max 25 leads) |
+| Read | `search_venues`, `list_leads`, `get_lead`, `workspace_summary`, `analytics_summary`, `research_venue`, `fetch_website`, `search_web`, `find_lead_emails` |
+| Write (queued) | `create_lead`, `update_lead_status`, `add_note`, `log_contact`, `bulk_update_status` (max 25 leads), `update_lead_contact`, `save_lead_emails`, `save_research_to_lead`, `delete_lead`, `prepare_email` |
 
-Read tools run immediately. Write tools validate their arguments, then queue a single-use action that expires after 15 minutes. On confirmation the server applies the change and records it in the lead's activity timeline with the actor `AI Assistant`. The model cannot delete leads, change settings, send messages or place calls.
+Read tools run immediately. Write tools validate their arguments, then queue a single-use action that expires after 15 minutes. On confirmation the server applies the change and records it in the lead's activity timeline with the actor `AI Assistant`. `save_lead_emails` groups several discovered addresses into one bulk confirmation. `delete_lead` is permanent and requires an explicit confirmation card. `prepare_email` saves a draft and returns a `mailto:` link; real email sending is not connected yet, so the copilot never claims an email was sent.
+
+**Contact email discovery**
+
+`find_lead_emails` checks the lead's official website first (homepage plus contact/about pages), then falls back to a SerpAPI web search. Every candidate includes the page URL where it was published and a confidence label. The copilot quotes the address and source, then proposes saving the ones you choose. It should say when no reliable email was found instead of inventing one. Using this tool may spend SerpAPI search credits.
 
 **Providers**
 
@@ -319,7 +323,7 @@ npm run smoke:auth
 npm run smoke:research
 ```
 
-`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens, security configuration, the copilot tool loop, the pending-action store, HTML extraction, web-research safety (private-IP blocking, URL validation and entity decoding) and SerpAPI result/website mapping.
+`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens, security configuration, the copilot tool loop, the pending-action store, HTML extraction, contact email extraction, web-research safety (private-IP blocking, URL validation and entity decoding) and SerpAPI result/website mapping.
 
 `npm run smoke:auth` boots the API with a password configured and verifies that protected routes reject anonymous requests, login issues a session cookie, and logout clears it.
 
