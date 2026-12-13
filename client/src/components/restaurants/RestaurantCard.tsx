@@ -1,4 +1,4 @@
-import { Globe, MapPin, Phone, Star, UserPlus, ArrowUpRight, Check } from 'lucide-react';
+import { Globe, Mail, MapPin, Phone, Star, UserPlus, ArrowUpRight, Check } from 'lucide-react';
 import type { Lead, Restaurant } from '@/types';
 import { RestaurantAvatar } from '@/components/restaurants/RestaurantAvatar';
 import { StatusBadge } from '@/components/ui/Badge';
@@ -54,12 +54,13 @@ export function RestaurantCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center gap-2 rounded-lg bg-ink-50/70 px-2.5 py-1.5 text-[10px] text-ink-500">
+      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-ink-50/70 px-2.5 py-1.5 text-[10px] text-ink-500">
         <span
           className={cn(
             'flex items-center gap-1',
             restaurant.phone ? 'text-emerald-600' : 'text-ink-300',
           )}
+          title={restaurant.phone ?? 'No phone'}
         >
           <Phone className="h-3 w-3" />
           {restaurant.phone ? 'Phone' : 'No phone'}
@@ -70,9 +71,21 @@ export function RestaurantCard({
             'flex items-center gap-1',
             restaurant.website ? 'text-emerald-600' : 'text-ink-300',
           )}
+          title={restaurant.website ?? 'No website'}
         >
           <Globe className="h-3 w-3" />
           {restaurant.website ? 'Website' : 'No site'}
+        </span>
+        <span className="h-2.5 w-px bg-ink-200" />
+        <span
+          className={cn(
+            'flex items-center gap-1',
+            restaurant.email ? 'text-emerald-600' : 'text-ink-300',
+          )}
+          title={restaurant.email ?? 'No email'}
+        >
+          <Mail className="h-3 w-3" />
+          {restaurant.email ? 'Email' : 'No email'}
         </span>
         <span className="ml-auto rounded bg-white px-1.5 py-0.5 text-[9px] font-bold text-ink-400 ring-1 ring-ink-100">
           {restaurant.isDemo ? 'DEMO' : restaurant.source === 'serpapi' ? 'SERPAPI' : 'LIVE'}

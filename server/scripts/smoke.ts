@@ -73,6 +73,24 @@ async function main(): Promise<void> {
   assert.equal(places.body.meta.isDemo, true);
   ok('POST /api/places/search serves demo venues when live discovery is absent');
 
+  const hasEmail = await json<{ restaurants: Array<{ email?: string }> }>('/api/places/search', {
+    method: 'POST',
+    body: JSON.stringify({ city: 'Nairobi', hasEmail: true }),
+  });
+  assert.equal(hasEmail.status, 200);
+  assert.ok(hasEmail.body.restaurants.length > 0);
+  assert.ok(hasEmail.body.restaurants.every((restaurant) => Boolean(restaurant.email)));
+  ok('POST /api/places/search filters venues with an email');
+
+  const missingEmail = await json<{ restaurants: Array<{ email?: string }> }>('/api/places/search', {
+    method: 'POST',
+    body: JSON.stringify({ city: 'Nairobi', missingEmail: true }),
+  });
+  assert.equal(missingEmail.status, 200);
+  assert.ok(missingEmail.body.restaurants.length > 0);
+  assert.ok(missingEmail.body.restaurants.every((restaurant) => !restaurant.email));
+  ok('POST /api/places/search filters venues without an email');
+
   const workspace = await json<{
     restaurants: unknown[];
     leads: Array<{ id: string; name: string; score: number; status: string }>;

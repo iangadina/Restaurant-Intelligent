@@ -63,6 +63,7 @@ interface FilterState {
   minRating: number;
   hasPhone: boolean;
   website: 'any' | 'has' | 'none';
+  email: 'any' | 'has' | 'none';
 }
 
 export function DiscoveryPage() {
@@ -79,6 +80,7 @@ export function DiscoveryPage() {
     minRating: 0,
     hasPhone: false,
     website: 'any',
+    email: 'any',
   };
 
   const [filters, setFilters] = useState<FilterState>(initialFilters);
@@ -113,6 +115,8 @@ export function DiscoveryPage() {
         hasPhone: next.hasPhone,
         hasWebsite: next.website === 'has',
         missingWebsite: next.website === 'none',
+        hasEmail: next.email === 'has',
+        missingEmail: next.email === 'none',
         refresh,
       };
       const nextResult = await restaurantDiscoveryService.search(discoveryFilters);
@@ -208,7 +212,14 @@ export function DiscoveryPage() {
     }, 450);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.city, filters.category, filters.minRating, filters.hasPhone, filters.website]);
+  }, [
+    filters.city,
+    filters.category,
+    filters.minRating,
+    filters.hasPhone,
+    filters.website,
+    filters.email,
+  ]);
 
   // Deep link from global search or dashboard.
   useEffect(() => {
@@ -262,6 +273,7 @@ export function DiscoveryPage() {
     filters.minRating > 0,
     filters.hasPhone,
     filters.website !== 'any',
+    filters.email !== 'any',
     statusFilter !== 'All',
   ].filter(Boolean).length;
 
@@ -277,6 +289,7 @@ export function DiscoveryPage() {
       minRating: 0,
       hasPhone: false,
       website: 'any',
+      email: 'any',
     };
     setFilters(cleared);
     setStatusFilter('All');
@@ -476,6 +489,18 @@ export function DiscoveryPage() {
                 <option value="any">Any</option>
                 <option value="has">Has website</option>
                 <option value="none">No website</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5 text-[11px] text-ink-600">
+              Email
+              <select
+                value={filters.email}
+                onChange={(event) => update('email', event.target.value as FilterState['email'])}
+                className="rounded-lg border border-ink-200 bg-white px-2 py-1 text-[11px] font-medium text-ink-700 focus:border-brand-400 focus:outline-none"
+              >
+                <option value="any">Any</option>
+                <option value="has">Has email</option>
+                <option value="none">No email</option>
               </select>
             </label>
             <span className="hidden h-3 w-px bg-ink-200 sm:block" />

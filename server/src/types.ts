@@ -200,6 +200,9 @@ export interface DiscoveryFilters {
   hasWebsite?: boolean;
   /** Only venues with no website, used by the discovery filter. */
   missingWebsite?: boolean;
+  hasEmail?: boolean;
+  /** Only venues with no email, used by the discovery filter. */
+  missingEmail?: boolean;
   /** Ask the API to check SerpAPI instead of reading stored venues. */
   refresh?: boolean;
 }

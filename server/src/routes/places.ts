@@ -111,6 +111,8 @@ function applyFilters(restaurants: Restaurant[], filters: DiscoveryFilters): Res
     .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
     .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
     .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
+    .filter((restaurant) => (filters.hasEmail ? Boolean(restaurant.email) : true))
+    .filter((restaurant) => (filters.missingEmail ? !restaurant.email : true))
     .filter((restaurant) =>
       filters.category && filters.category !== 'All' ? restaurant.category === filters.category : true,
     )
@@ -361,6 +363,8 @@ function searchMock(filters: DiscoveryFilters, note?: string): DiscoveryResult {
     .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
     .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
     .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
+    .filter((restaurant) => (filters.hasEmail ? Boolean(restaurant.email) : true))
+    .filter((restaurant) => (filters.missingEmail ? !restaurant.email : true))
     .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
 
   return {
@@ -464,6 +468,14 @@ placesRouter.post(
           : body.missingWebsite === true
             ? 'none'
             : 'any';
+    const email =
+      body.email === 'has' || body.email === 'none'
+        ? body.email
+        : body.hasEmail === true
+          ? 'has'
+          : body.missingEmail === true
+            ? 'none'
+            : 'any';
     const filters: DiscoveryFilters = {
       query: typeof body.query === 'string' ? body.query : '',
       city: typeof body.city === 'string' ? (body.city as City) : 'All',
@@ -472,6 +484,8 @@ placesRouter.post(
       hasPhone: Boolean(body.hasPhone),
       hasWebsite: website === 'has',
       missingWebsite: website === 'none',
+      hasEmail: email === 'has',
+      missingEmail: email === 'none',
     };
     const refresh = body.refresh === true;
     const searchKey = discoverySearchKey(filters);

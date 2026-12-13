@@ -22,6 +22,8 @@ export class MockRestaurantDiscoveryService implements RestaurantDiscoveryServic
       .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
       .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
       .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
+      .filter((restaurant) => (filters.hasEmail ? Boolean(restaurant.email) : true))
+      .filter((restaurant) => (filters.missingEmail ? !restaurant.email : true))
       .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
 
     return {

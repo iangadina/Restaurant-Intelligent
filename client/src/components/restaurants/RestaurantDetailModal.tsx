@@ -1,6 +1,7 @@
 import { CircleMarker, MapContainer, Popup, TileLayer } from 'react-leaflet';
 import {
   Globe,
+  Mail,
   MapPin,
   MessageCircle,
   Navigation,
@@ -107,6 +108,16 @@ export function RestaurantDetailModal({
                 <Globe className="h-3.5 w-3.5 shrink-0 text-ink-400" />
                 {restaurant.website ?? 'No website available'}
               </p>
+              <p className="mt-1 flex items-center gap-1.5 truncate text-xs text-ink-700">
+                <Mail className="h-3.5 w-3.5 shrink-0 text-ink-400" />
+                {restaurant.email ? (
+                  <a href={`mailto:${restaurant.email}`} className="truncate hover:text-brand-700">
+                    {restaurant.email}
+                  </a>
+                ) : (
+                  'No email available'
+                )}
+              </p>
             </div>
           </div>
 
@@ -140,6 +151,15 @@ export function RestaurantDetailModal({
             >
               <Button size="sm" variant="secondary" icon={<Globe className="h-3.5 w-3.5" />}>
                 Website
+              </Button>
+            </a>
+            <a
+              href={restaurant.email ? `mailto:${restaurant.email}` : undefined}
+              aria-disabled={!restaurant.email}
+              className={!restaurant.email ? 'pointer-events-none opacity-40' : ''}
+            >
+              <Button size="sm" variant="secondary" icon={<Mail className="h-3.5 w-3.5" />}>
+                Email
               </Button>
             </a>
             <a href={mapsUrl} target="_blank" rel="noreferrer">

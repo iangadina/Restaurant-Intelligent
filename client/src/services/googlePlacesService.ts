@@ -31,6 +31,8 @@ export class GooglePlacesService implements RestaurantDiscoveryService {
         hasPhone: filters.hasPhone,
         hasWebsite: filters.hasWebsite,
         missingWebsite: filters.missingWebsite,
+        hasEmail: filters.hasEmail,
+        missingEmail: filters.missingEmail,
         refresh: filters.refresh === true,
       }),
     });
