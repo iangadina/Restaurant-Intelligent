@@ -29,7 +29,7 @@ import { StatusBadge } from '@/components/ui/Badge';
 import { ActivityIcon } from '@/components/leads/ActivityIcon';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
-import { getDashboardStats } from '@/lib/selectors';
+import { getActiveLeads, getDashboardStats } from '@/lib/selectors';
 import { formatNumber, formatRelative, percent } from '@/lib/utils';
 import { exportLeadsCsv } from '@/services/csvService';
 import { scoreTone } from '@/lib/utils';
@@ -47,8 +47,9 @@ export function DashboardPage() {
   const maxCityLeads = Math.max(1, ...stats.cityStats.map((city) => city.leads));
 
   const handleExport = () => {
-    exportLeadsCsv(leads, settings.export);
-    toast.success('Report exported', `${leads.length} leads downloaded as CSV.`);
+    const active = getActiveLeads(leads);
+    exportLeadsCsv(active, settings.export);
+    toast.success('Report exported', `${active.length} leads downloaded as CSV.`);
   };
 
   const handleAddDiscovery = (restaurantId: string, name: string) => {

@@ -8,10 +8,11 @@ A full-stack workspace for restaurant discovery and lead management, built aroun
 
 ## Highlights
 
-- **Discovery** — search live venues by city, category, rating and contactability, with results on an interactive OpenStreetMap. Requests go through the API server, which uses Google Places or SerpAPI Google Maps when a key is configured. Without a key it serves a clearly labelled demo set so the interface still works.
+- **Discovery** — search live venues by city, category, rating, review count, contactability and chain status, with results on an interactive OpenStreetMap. Results are de-duplicated by name and street address, chain branches are labelled and kept separate, and Plus codes are split out of the display address. Requests go through the API server, which uses Google Places or SerpAPI Google Maps when a key is configured. Without a key it serves a clearly labelled demo set so the interface still works.
 - **Explainable lead scoring** — every lead scores 0–100 from rating, review volume, contactability, category fit and data completeness. Weights are editable in Settings, and all leads are recalculated when they change.
-- **CRM** — lead list with filters, search, sorting, bulk status actions, CSV export and detailed lead records.
-- **Lead detail** — contact actions (call, WhatsApp, email, website), notes, audit-style activity timeline, score breakdown and a location map.
+- **CRM** — lead list with filters, search, sorting, bulk status/archive actions, follow-up dates, CSV export and detailed lead records. Archived leads leave the active pipeline but stay searchable and restorable; delete remains permanent.
+- **Lead detail** — contact actions (call, WhatsApp, email, website), a public email finder, notes, audit-style activity timeline, score breakdown and a location map.
+- **Discovery → CRM** — add one venue, tick several and add them in bulk, or auto-qualify every venue that is rated 4.0+, has at least 20 reviews, is contactable, is not a chain branch and is not already a lead.
 - **Pipeline** — stage board grouped by New → Contacted → Interested → Follow-up → Converted / Rejected.
 - **Map explorer** — city-wide restaurant map with filters and quick lead creation.
 - **Analytics** — acquisition trend, status distribution, city/category mix, source performance and conversion metrics.
@@ -147,6 +148,8 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 > SerpAPI calls count against your plan. Google Maps returns 20 venues per page, so a discovery with `SERPAPI_MAX_RESULTS=100` uses up to five requests. Pressing **Search** checks the live provider and reports how many venues are new; changing city, category, rating, phone, website or email filters reuses the venues already stored in MongoDB and never calls SerpAPI. Discovery keeps only venues with a food or drink signal, so name searches no longer return schools, shops and hotels. Concurrent identical searches are collapsed into one upstream call. Research is cached for 24 hours.
 >
 > **Full city sweep:** a single city query only sees Google's top-ranked page. **Run full city sweep** on the Discovery page queries every curated neighbourhood (Nairobi, Mombasa, Kisumu, Nakuru, Eldoret), then sweeps cafés, fast food, pizza, chicken, bars and bakeries plus known chains, merges the results by place id and stores them. With the defaults it spends roughly 40–50 SerpAPI searches per city and runs in the background; progress, areas checked and new-versus-known counts are shown on the page. Depth and concurrency are configurable with `DISCOVERY_SWEEP_PAGES` and `DISCOVERY_SWEEP_CONCURRENCY`. Sweep progress is kept in memory, so a restart cancels a running sweep; stored venues are unaffected.
+>
+> **Data quality:** categories are mapped from the provider type, description and venue name, so generic `Continental` labels are the exception rather than the default. Known chains are detected and labelled with a canonical brand while each branch stays a separate venue. Plus codes are moved out of the street address into their own field, and unknown neighbourhoods are left blank instead of a fake `City-wide` label. Existing rows can be repaired without spending provider credits with `npm run backfill:venues`; it also removes exact duplicates (same normalised name and street address) and re-points any affected lead to the surviving venue.
 
 ## Commands
 
@@ -160,6 +163,7 @@ Sign in with the `AUTH_PASSWORD` from `server/.env` (the example file uses `chan
 | `npm start` | Run the compiled API (`server/dist`) |
 | `npm run seed` | Force-restore the demo workspace |
 | `npm run cleanup:venues -w server` | Remove stored venues that are not restaurants (leads are preserved) |
+| `npm run backfill:venues` | Recompute stored categories, brands, areas and Plus codes, and remove exact duplicates (no provider credits) |
 | `npm run smoke` | End-to-end API test against in-memory MongoDB |
 | `npm run smoke:auth` | Integration test for login, session cookies and route protection |
 | `npm run smoke:ai` | Copilot integration test with the deterministic mock provider |
@@ -181,7 +185,7 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `POST` | `/workspace/reset` | Delete all leads and venues; keep settings |
 | `GET` | `/restaurants` | Filter by `q`, `city`, `category`, `minRating`, `hasPhone`, `hasWebsite` |
 | `GET` | `/restaurants/:id` | Single restaurant |
-| `GET` | `/leads` | Filter by `q`, `status`, `city`, `category`, `minScore`; sort with `sort=recent\|oldest\|name\|rating\|score` |
+| `GET` | `/leads` | Filter by `q`, `status`, `city`, `category`, `minScore`; archived leads are excluded unless `archived=true` or `includeArchived=true`; sort with `sort=recent\|oldest\|name\|rating\|score` |
 | `GET` | `/leads/:id` | Lead plus linked restaurant |
 | `POST` | `/leads` | Create a lead, calculate its score and record activities |
 | `PUT` | `/leads/:id` | Upsert a full lead using a client-supplied id and optional `expectedUpdatedAt` (409 on a stale version) |
@@ -190,15 +194,18 @@ Most routes are prefixed with `/api` (`/health` is the exception). When `AUTH_PA
 | `POST` | `/leads/:id/notes` | Add a note |
 | `DELETE` | `/leads/:id/notes/:noteId` | Delete a note |
 | `POST` | `/leads/:id/contact` | Log contact (`call`, `whatsapp`, `email`, `website`) |
-| `POST` | `/leads/bulk` | Bulk `status` or `delete` |
+| `POST` | `/leads/:id/find-email` | Return public email candidates for a lead (website first, then web search when configured) without saving |
+| `POST` | `/leads/bulk` | Bulk `status`, `delete`, `archive` or `unarchive` |
 | `GET` | `/settings` | Workspace settings |
 | `PATCH` | `/settings` | Update settings; scoring changes recalculate every lead |
 | `GET` | `/analytics/summary` | Pipeline, city and category aggregates |
 | `GET` | `/analytics/acquisition` | Monthly lead and conversion counts |
 | `GET` | `/places/status` | Which discovery provider is live (`google`, `serpapi` or `mock`) |
-| `POST` | `/places/search` | Discovery search; `refresh: true` checks the live provider, otherwise stored venues are filtered locally |
+| `POST` | `/places/search` | Discovery search; `refresh: true` checks the live provider, otherwise stored venues are filtered locally. Supports `minReviews`, `hasContact` and `hideChains` |
 | `POST` | `/places/sweep` | Starts a background full-city area/category/chain sweep (returns `202`) |
 | `GET` | `/places/sweep/:id` | Polls a running or finished sweep |
+| `POST` | `/places/:id/find-email` | Return public email candidates for a stored venue without saving |
+| `PATCH` | `/places/:id/contact` | Save a verified email, phone or website and mirror it to linked leads |
 | `POST` | `/research/venue` | Read a venue's public website and optional Google place; returns research without saving |
 | `GET` | `/ai/config` | Effective provider/model plus a masked key hint (never the key) |
 | `PUT` | `/ai/config` | Save provider, model, base URL and API key |
@@ -299,6 +306,14 @@ Research is **read-only**. The card shows the result first; press **Save to lead
 
 Demo restaurants use fictional `.example.com` domains. With `SEED_DEMO_DATA=true`, you can paste a real restaurant URL into the research card to try live research against demo leads. For real work, leave demo data off and add venues from live discovery; the pipeline starts empty so every lead is a real business.
 
+## Contact email discovery and follow-ups
+
+**Find a public email** appears on both the venue dialog in Discovery and the lead detail page. The server checks the venue's website (homepage plus contact/about pages) first, then falls back to a SerpAPI web search when a key is configured. Every candidate carries the page URL where it was published and a confidence label; nothing is saved until you pick an address and press **Save selected email**. If no reliable address is published, the tool says so instead of inventing one.
+
+Saving from a venue mirrors the address to any lead imported from that venue (`PATCH /api/places/:id/contact`). Saving from a lead updates that lead only. Real outbound sending is **not** connected: the Copilot's `prepare_email` tool returns a `mailto:` draft and never claims an email was sent.
+
+Leads support an optional `nextFollowUpAt` date. Overdue dates are highlighted in the list and on the detail page, and clearing the date removes it. **Archive** hides a lead from the active list, dashboards, pipeline and analytics while keeping it restorable; **Delete** is permanent. Archived leads can be shown with the archived toggle on the Leads page or with `?archived=true` on the API.
+
 ## Persistence model
 
 1. The client renders immediately from a LocalStorage snapshot. On a first visit the workspace is empty; venues arrive from live discovery.
@@ -323,7 +338,7 @@ npm run smoke:auth
 npm run smoke:research
 ```
 
-`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens, security configuration, the copilot tool loop, the pending-action store, HTML extraction, contact email extraction, web-research safety (private-IP blocking, URL validation and entity decoding) and SerpAPI result/website mapping.
+`npm test` runs Vitest unit tests for the scoring engine, password hashing, session tokens, security configuration, the copilot tool loop, the pending-action store, HTML extraction, contact email extraction, web-research safety (private-IP blocking, URL validation and entity decoding), SerpAPI result/website mapping, category/brand mapping and Plus-code handling.
 
 `npm run smoke:auth` boots the API with a password configured and verifies that protected routes reject anonymous requests, login issues a session cookie, and logout clears it.
 
@@ -331,7 +346,7 @@ npm run smoke:research
 
 `npm run smoke:research` verifies the SSRF guard, research sanitising, persistence on a lead and the explicit clear path without calling third-party services.
 
-`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds the demo fixtures for deterministic checks, boots the Express app, and exercises 28 checks covering health, security headers, session state, workspace loading, filtering, lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, settings validation and recalculation, bulk updates, analytics, snapshot sync, workspace clearing, 404 handling and both demo and live-ready discovery endpoints.
+`npm run smoke` starts an ephemeral MongoDB via `mongodb-memory-server`, seeds the demo fixtures for deterministic checks, boots the Express app, and exercises 39 checks covering health, security headers, session state, workspace loading, filtering (including reviews, contactability and chains), lead creation/scoring/idempotency, per-lead upserts, stale-version conflicts, notes, contact logging, follow-up and archive/restore, public email lookup, venue contact mirroring, settings validation and recalculation, bulk updates, analytics, snapshot sync, workspace clearing, 404 handling and both demo and live-ready discovery endpoints.
 
 GitHub Actions runs typecheck, unit tests, build and smoke on every push and pull request (`.github/workflows/ci.yml`).
 

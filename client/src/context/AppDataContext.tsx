@@ -58,6 +58,9 @@ interface AppDataContextValue {
   deleteNote: (leadId: string, noteId: string) => void;
   logContact: (leadId: string, channel: 'call' | 'whatsapp' | 'email' | 'website') => void;
   addRestaurantToLeads: (restaurant: Restaurant) => AddLeadResult;
+  addRestaurantsToLeads: (restaurants: Restaurant[]) => { added: number; skipped: number };
+  archiveLead: (id: string, archived?: boolean) => void;
+  setFollowUp: (id: string, date: string | undefined) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   resetWorkspace: () => void;
   applyServerLeads: (leads: Lead[]) => void;
@@ -359,6 +362,108 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [addLead],
   );
 
+  /**
+   * Adds several discovered venues in one state update, skipping anything
+   * already in the CRM. Used by the Discovery bulk and auto-qualify actions.
+   */
+  const addRestaurantsToLeads = useCallback(
+    (restaurants: Restaurant[]): { added: number; skipped: number } => {
+      const existingRestaurantIds = new Set(
+        data.leads.map((lead) => lead.restaurantId).filter(Boolean),
+      );
+      const existingNames = new Set(
+        data.leads.map((lead) => lead.name.trim().toLowerCase()),
+      );
+      const now = new Date().toISOString();
+      const additions: Lead[] = [];
+      let skipped = 0;
+
+      for (const restaurant of restaurants) {
+        const nameKey = restaurant.name.trim().toLowerCase();
+        if (existingRestaurantIds.has(restaurant.id) || existingNames.has(nameKey)) {
+          skipped += 1;
+          continue;
+        }
+        const newLead: Lead = {
+          id: uid('lead'),
+          restaurantId: restaurant.id,
+          name: restaurant.name,
+          category: restaurant.category,
+          phone: restaurant.phone,
+          email: restaurant.email,
+          website: restaurant.website,
+          address: restaurant.address,
+          city: restaurant.city,
+          area: restaurant.area,
+          lat: restaurant.lat,
+          lng: restaurant.lng,
+          rating: restaurant.rating,
+          reviewCount: restaurant.reviewCount,
+          score: 0,
+          status: 'New',
+          discoveredAt: now,
+          notes: [],
+          activities: [
+            activity('created', `Imported ${restaurant.name} from restaurant discovery`, actorRef.current),
+          ],
+          source:
+            restaurant.source === 'serpapi'
+              ? 'SerpAPI'
+              : restaurant.source === 'google'
+                ? 'Google Places'
+                : 'Google Places (Demo)',
+        };
+        additions.push(withScore(newLead, data.settings));
+        existingRestaurantIds.add(restaurant.id);
+        existingNames.add(nameKey);
+      }
+
+      if (additions.length > 0) {
+        setData((current) => {
+          const currentIds = new Set(
+            current.leads.map((lead) => lead.restaurantId).filter(Boolean),
+          );
+          const currentNames = new Set(
+            current.leads.map((lead) => lead.name.trim().toLowerCase()),
+          );
+          const fresh = additions.filter(
+            (lead) =>
+              !currentIds.has(lead.restaurantId) &&
+              !currentNames.has(lead.name.trim().toLowerCase()),
+          );
+          return fresh.length > 0
+            ? { ...current, leads: [...fresh, ...current.leads] }
+            : current;
+        });
+      }
+
+      return { added: additions.length, skipped };
+    },
+    [data.leads, data.settings],
+  );
+
+  const archiveLead = useCallback(
+    (id: string, archived = true) => {
+      updateLead(
+        id,
+        { archivedAt: archived ? new Date().toISOString() : undefined },
+        archived ? 'Lead archived' : 'Lead restored',
+      );
+    },
+    [updateLead],
+  );
+
+  const setFollowUp = useCallback(
+    (id: string, date: string | undefined) => {
+      updateLead(
+        id,
+        { nextFollowUpAt: date || undefined },
+        date ? `Follow-up scheduled for ${date}` : 'Follow-up date cleared',
+      );
+    },
+    [updateLead],
+  );
+
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     setData((current) => {
       const settings: AppSettings = {
@@ -446,6 +551,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       deleteNote,
       logContact,
       addRestaurantToLeads,
+      addRestaurantsToLeads,
+      archiveLead,
+      setFollowUp,
       updateSettings,
       resetWorkspace,
       applyServerLeads,
@@ -465,6 +573,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       deleteNote,
       logContact,
       addRestaurantToLeads,
+      addRestaurantsToLeads,
+      archiveLead,
+      setFollowUp,
       updateSettings,
       resetWorkspace,
       applyServerLeads,

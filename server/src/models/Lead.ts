@@ -126,6 +126,8 @@ const leadSchema = new Schema(
     status: { type: String, enum: LEAD_STATUSES, required: true, index: true },
     discoveredAt: { type: String, required: true },
     lastContactedAt: { type: String },
+    nextFollowUpAt: { type: String, index: true },
+    archivedAt: { type: String },
     notes: { type: [noteSchema], default: [] },
     activities: { type: [activitySchema], default: [] },
     source: { type: String, enum: LEAD_SOURCES, required: true },

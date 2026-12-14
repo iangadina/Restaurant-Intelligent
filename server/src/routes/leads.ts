@@ -20,6 +20,7 @@ import {
   scoreForLead,
 } from '../services/leadService';
 import { getWorkspaceSettings } from '../services/settingsService';
+import { findVenueEmails } from '../services/researchService';
 import { uid } from '../lib/utils';
 
 export const leadsRouter = Router();
@@ -69,6 +70,12 @@ function applyLeadFields(target: LeadLike, body: LeadLike): void {
   if (body.restaurantId !== undefined) target.restaurantId = optionalString(body.restaurantId, { max: 80 });
   if (body.lastContactedAt !== undefined) {
     target.lastContactedAt = optionalString(body.lastContactedAt, { max: 60 });
+  }
+  if (body.nextFollowUpAt !== undefined) {
+    target.nextFollowUpAt = optionalString(body.nextFollowUpAt, { max: 60 });
+  }
+  if (body.archivedAt !== undefined) {
+    target.archivedAt = optionalString(body.archivedAt, { max: 60 });
   }
 }
 
@@ -210,8 +217,25 @@ function sanitizeResearch(value: unknown): VenueResearch | undefined {
 leadsRouter.get(
   '/',
   asyncHandler(async (req, res) => {
-    const { q, status, city, category, minScore, sort, limit = '200', offset = '0' } = req.query;
+    const {
+      q,
+      status,
+      city,
+      category,
+      minScore,
+      sort,
+      limit = '200',
+      offset = '0',
+      includeArchived,
+      archived,
+    } = req.query;
     const filter: Record<string, unknown> = {};
+
+    if (archived === 'true') {
+      filter.archivedAt = { $exists: true };
+    } else if (includeArchived !== 'true') {
+      filter.archivedAt = { $exists: false };
+    }
 
     if (typeof q === 'string' && q.trim()) {
       const pattern = new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -248,7 +272,10 @@ leadsRouter.get(
     const [docs, total, statusAgg, highPotential] = await Promise.all([
       LeadModel.find(filter).sort(sortSpec).skip(skip).limit(take).lean(),
       LeadModel.countDocuments(filter),
-      LeadModel.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+      LeadModel.aggregate([
+        { $match: { archivedAt: { $exists: false } } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
       LeadModel.countDocuments({ ...filter, score: { $gte: 80 } }),
     ]);
 
@@ -277,6 +304,31 @@ leadsRouter.get(
     res.json({
       lead,
       restaurant: restaurant ? toRestaurant(restaurant) : null,
+    });
+  }),
+);
+
+/** Finds public email candidates for a lead without saving them. */
+leadsRouter.post(
+  '/:id/find-email',
+  asyncHandler(async (req, res) => {
+    const lead = await LeadModel.findOne({ id: req.params.id }).lean();
+    if (!lead) throw notFound('Lead not found');
+
+    const restaurant = lead.restaurantId
+      ? await RestaurantModel.findOne({ id: lead.restaurantId }).lean()
+      : null;
+
+    const emails = await findVenueEmails({
+      name: lead.name,
+      city: lead.city,
+      website: lead.website ?? restaurant?.website ?? undefined,
+    });
+
+    res.json({
+      emails,
+      website: lead.website ?? restaurant?.website ?? undefined,
+      name: lead.name,
     });
   }),
 );
@@ -405,6 +457,8 @@ leadsRouter.put(
       status: enumValue(incoming.status ?? 'New', LEAD_STATUSES, 'status', 'New'),
       discoveredAt: optionalString(incoming.discoveredAt, { max: 60 }) ?? now,
       lastContactedAt: optionalString(incoming.lastContactedAt, { max: 60 }),
+      nextFollowUpAt: optionalString(incoming.nextFollowUpAt, { max: 60 }),
+      archivedAt: optionalString(incoming.archivedAt, { max: 60 }),
       notes: sanitizeNotes(incoming.notes),
       activities: sanitizeActivities(incoming.activities),
       source: enumValue(incoming.source ?? 'Manual', LEAD_SOURCES, 'source', 'Manual'),
@@ -418,14 +472,25 @@ leadsRouter.put(
     }
 
     const existed = Boolean(doc);
+    const unset: Record<string, 1> = {};
     if (doc) {
+      const hadFollowUp = doc.get('nextFollowUpAt') !== undefined;
+      const hadArchive = doc.get('archivedAt') !== undefined;
       doc.set(draft);
       await doc.save();
+      if (hadFollowUp && draft.nextFollowUpAt === undefined) unset.nextFollowUpAt = 1;
+      if (hadArchive && draft.archivedAt === undefined) unset.archivedAt = 1;
+      if (Object.keys(unset).length > 0) {
+        // Clearing an optional date must remove the stored key entirely so the
+        // "archived" query ($exists) and follow-up views read it as empty.
+        await LeadModel.updateOne({ id }, { $unset: unset });
+        doc = await LeadModel.findOne({ id });
+      }
     } else {
       doc = await LeadModel.create(draft);
     }
 
-    res.status(existed ? 200 : 201).json({ lead: toLead(doc.toObject()), created: !existed });
+    res.status(existed ? 200 : 201).json({ lead: toLead(doc!.toObject()), created: !existed });
   }),
 );
 
@@ -433,7 +498,7 @@ leadsRouter.patch(
   '/:id',
   asyncHandler(async (req, res) => {
     const settings = await getWorkspaceSettings();
-    const doc = await LeadModel.findOne({ id: req.params.id });
+    let doc = await LeadModel.findOne({ id: req.params.id });
     if (!doc) throw notFound('Lead not found');
 
     const before = doc.toObject() as LeadLike;
@@ -456,6 +521,22 @@ leadsRouter.patch(
       newActivities.push(makeActivity('status', `Status changed from ${before.status} to ${patch.status}`, actor));
       if (patch.status !== 'New') patch.lastContactedAt = new Date().toISOString();
     }
+    if (patch.nextFollowUpAt !== before.nextFollowUpAt) {
+      newActivities.push(
+        makeActivity(
+          'updated',
+          patch.nextFollowUpAt
+            ? `Follow-up scheduled for ${new Date(String(patch.nextFollowUpAt)).toLocaleDateString()}`
+            : 'Follow-up date cleared',
+          actor,
+        ),
+      );
+    }
+    if (patch.archivedAt !== before.archivedAt) {
+      newActivities.push(
+        makeActivity('updated', patch.archivedAt ? 'Lead archived' : 'Lead restored', actor),
+      );
+    }
 
     patch.score = computeScore(patch, settings.scoring);
     patch.activities = [...newActivities, ...((before.activities as unknown[]) ?? [])];
@@ -463,6 +544,19 @@ leadsRouter.patch(
 
     doc.set(patch);
     await doc.save();
+
+    const unset: Record<string, 1> = {};
+    if (body.nextFollowUpAt !== undefined && patch.nextFollowUpAt === undefined) {
+      unset.nextFollowUpAt = 1;
+    }
+    if (body.archivedAt !== undefined && patch.archivedAt === undefined) {
+      unset.archivedAt = 1;
+    }
+    if (Object.keys(unset).length > 0) {
+      await LeadModel.updateOne({ id: req.params.id }, { $unset: unset });
+      const refreshed = await LeadModel.findOne({ id: req.params.id });
+      if (refreshed) doc = refreshed;
+    }
 
     res.json({ lead: toLead(doc.toObject()) });
   }),
@@ -569,7 +663,11 @@ leadsRouter.post(
     if (ids.length === 0) throw badRequest('ids must be a non-empty array');
     if (ids.length > 500) throw badRequest('A maximum of 500 leads can be updated at once');
 
-    const action = enumValue(req.body?.action, ['status', 'delete'] as const, 'action');
+    const action = enumValue(
+      req.body?.action,
+      ['status', 'delete', 'archive', 'unarchive'] as const,
+      'action',
+    );
     const actor = typeof req.body?.actor === 'string' && req.body.actor.trim()
       ? req.body.actor.trim()
       : settings.profile.name;
@@ -582,6 +680,33 @@ leadsRouter.post(
 
     const docs = await LeadModel.find({ id: { $in: ids } });
     let updated = 0;
+
+    if (action === 'archive' || action === 'unarchive') {
+      await Promise.all(
+        docs.map(async (doc) => {
+          const activities = [
+            makeActivity(
+              'updated',
+              action === 'archive' ? 'Lead archived (bulk update)' : 'Lead restored (bulk update)',
+              actor,
+            ),
+            ...(doc.get('activities') as unknown[]),
+          ];
+          if (action === 'archive') {
+            doc.set({ archivedAt: new Date().toISOString(), activities });
+            await doc.save();
+          } else {
+            doc.set({ activities });
+            await doc.save();
+            // Remove the key so the default "not archived" query matches again.
+            await LeadModel.updateOne({ id: doc.get('id') }, { $unset: { archivedAt: 1 } });
+          }
+          updated += 1;
+        }),
+      );
+      res.json({ action, updated, ids });
+      return;
+    }
 
     if (action === 'status') {
       const status = enumValue(req.body?.status, LEAD_STATUSES, 'status') as LeadStatus;

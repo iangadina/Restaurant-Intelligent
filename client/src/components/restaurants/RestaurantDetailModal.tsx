@@ -1,6 +1,9 @@
+import { useState } from 'react';
 import { CircleMarker, MapContainer, Popup, TileLayer } from 'react-leaflet';
 import {
+  Building2,
   Globe,
+  Loader2,
   Mail,
   MapPin,
   MessageCircle,
@@ -9,17 +12,21 @@ import {
   Star,
   UserPlus,
   ArrowUpRight,
+  Search,
   Sparkles,
 } from 'lucide-react';
-import type { Lead, Restaurant } from '@/types';
+import type { Lead, Restaurant, VenueResearch } from '@/types';
 import { MAP_TILE_ATTRIBUTION, MAP_TILE_MAX_ZOOM, MAP_TILE_URL } from '@/lib/mapTiles';
 import { Modal } from '@/components/ui/Modal';
 import { Button } from '@/components/ui/Button';
 import { StatusBadge } from '@/components/ui/Badge';
 import { ScoreRing } from '@/components/ui/ScoreRing';
 import { RestaurantAvatar } from '@/components/restaurants/RestaurantAvatar';
+import { EmailFinder } from '@/components/leads/EmailFinder';
 import { useAppData } from '@/context/AppDataContext';
+import { useToast } from '@/context/ToastContext';
 import { scoreLead } from '@/services/leadScoringService';
+import { researchVenue } from '@/services/researchService';
 import { SCORE_TIERS, STATUS_META } from '@/lib/constants';
 import { formatNumber, phoneDigits, scoreTone } from '@/lib/utils';
 
@@ -30,6 +37,7 @@ export function RestaurantDetailModal({
   onClose,
   onAddLead,
   onOpenLead,
+  onEmailSaved,
 }: {
   restaurant: Restaurant | null;
   lead?: Lead;
@@ -37,20 +45,54 @@ export function RestaurantDetailModal({
   onClose: () => void;
   onAddLead: () => void;
   onOpenLead: (lead: Lead) => void;
+  onEmailSaved?: (email: string) => void;
 }) {
-  const { settings } = useAppData();
+  const { settings, updateLead } = useAppData();
+  const toast = useToast();
+  const [research, setResearch] = useState<VenueResearch | null>(null);
+  const [researching, setResearching] = useState(false);
+  const [researchError, setResearchError] = useState<string | null>(null);
+
   if (!restaurant) return null;
   const scoring = scoreLead(restaurant, settings.scoring);
   const tier = SCORE_TIERS[scoring.tier];
   const waNumber = phoneDigits(restaurant.phone);
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${restaurant.lat},${restaurant.lng}`;
 
+  const runResearch = async () => {
+    setResearching(true);
+    setResearchError(null);
+    try {
+      const result = await researchVenue({
+        name: restaurant.name,
+        city: restaurant.city,
+        website: restaurant.website,
+      });
+      setResearch(result.research);
+      if (result.research.warnings.length > 0) {
+        toast.info('Research finished with warnings', result.research.warnings[0]);
+      }
+    } catch (error) {
+      setResearchError(
+        error instanceof Error ? error.message : 'Research failed. Please try again.',
+      );
+    } finally {
+      setResearching(false);
+    }
+  };
+
+  const saveResearch = () => {
+    if (!lead || !research) return;
+    updateLead(lead.id, { research }, 'Research saved from venue detail');
+    toast.success('Research saved', `Public-web facts were saved to ${lead.name}.`);
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={restaurant.name}
-      description={`${restaurant.category} · ${restaurant.area}, ${restaurant.city}${restaurant.isDemo ? ' · DEMO DATA' : ''}`}
+      description={`${restaurant.category} · ${restaurant.area || 'Area unknown'}, ${restaurant.city}${restaurant.isDemo ? ' · DEMO DATA' : ''}`}
       size="lg"
       footer={
         <>
@@ -80,9 +122,25 @@ export function RestaurantDetailModal({
                   {restaurant.rating.toFixed(1)}
                 </span>
                 <span className="text-[11px] text-ink-500">
-                  {formatNumber(restaurant.reviewCount)} Google reviews (demo)
+                  {formatNumber(restaurant.reviewCount)} Google reviews
+                  {restaurant.isDemo ? ' (demo)' : ''}
                 </span>
                 {lead ? <StatusBadge status={lead.status} /> : null}
+                {restaurant.chain ? (
+                  <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold text-violet-700">
+                    Chain · {restaurant.brand}
+                  </span>
+                ) : null}
+                {!restaurant.phone && !restaurant.website && !restaurant.email ? (
+                  <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-700">
+                    No contact
+                  </span>
+                ) : null}
+                {restaurant.reviewCount < 5 ? (
+                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
+                    Low signal
+                  </span>
+                ) : null}
               </div>
               <p className="mt-2 text-xs leading-relaxed text-ink-600">
                 {restaurant.description ?? 'A sample restaurant discovered for this prototype.'}
@@ -119,6 +177,76 @@ export function RestaurantDetailModal({
                 )}
               </p>
             </div>
+          </div>
+
+          <EmailFinder
+            kind="venue"
+            id={restaurant.id}
+            name={restaurant.name}
+            currentEmail={restaurant.email}
+            onSaved={onEmailSaved}
+          />
+
+          <div className="rounded-xl border border-ink-200 bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold text-ink-900">Research this venue</p>
+                <p className="text-[10px] text-ink-400">
+                  Reads public pages and web results. Nothing is saved without approval.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={researching}
+                icon={researching ? <Loader2 className="h-3.5 w-3.5" /> : <Search className="h-3.5 w-3.5" />}
+                onClick={() => void runResearch()}
+              >
+                Research
+              </Button>
+            </div>
+            {researchError ? (
+              <p className="mt-2 text-[10px] text-rose-600">{researchError}</p>
+            ) : null}
+            {research ? (
+              <div className="mt-2.5 space-y-2 rounded-lg bg-ink-50/70 p-2.5">
+                <p className="text-[11px] leading-relaxed text-ink-700">{research.summary}</p>
+                {research.highlights.length > 0 ? (
+                  <ul className="list-disc space-y-0.5 pl-4 text-[10px] text-ink-600">
+                    {research.highlights.slice(0, 4).map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                {research.sources.length > 0 ? (
+                  <p className="flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] text-ink-400">
+                    <span className="flex items-center gap-1">
+                      <Building2 className="h-2.5 w-2.5" /> Sources:
+                    </span>
+                    {research.sources.slice(0, 3).map((source) => (
+                      <a
+                        key={source.url}
+                        href={source.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline-offset-2 hover:text-brand-700 hover:underline"
+                      >
+                        {source.title}
+                      </a>
+                    ))}
+                  </p>
+                ) : null}
+                {lead ? (
+                  <Button size="sm" variant="primary" onClick={saveResearch}>
+                    Save research to lead
+                  </Button>
+                ) : (
+                  <p className="text-[9px] text-ink-400">
+                    Add this venue as a lead to save the research.
+                  </p>
+                )}
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap gap-2">

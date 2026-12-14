@@ -279,8 +279,13 @@ export interface DashboardStats {
   weekly: SparkPoint[];
 }
 
+export function getActiveLeads(leads: AppData['leads']): AppData['leads'] {
+  return leads.filter((lead) => !lead.archivedAt);
+}
+
 export function getDashboardStats(data: AppData): DashboardStats {
-  const { leads, restaurants } = data;
+  const restaurants = data.restaurants;
+  const leads = getActiveLeads(data.leads);
   const now = new Date();
   const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);

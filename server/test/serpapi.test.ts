@@ -85,7 +85,7 @@ describe('SerpAPI discovery mapping', () => {
         { ...base, title: 'Starlight Chicken', type: undefined, types: [], placeId: 'p7' },
         'Nairobi',
       )?.category,
-    ).toBe('Continental');
+    ).toBe('Fast Food');
   });
 
   it('keeps coffee shops and cafes that a generic shop rule used to drop', () => {

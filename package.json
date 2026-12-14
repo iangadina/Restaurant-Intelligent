@@ -17,6 +17,7 @@
     "preview": "npm run preview -w client",
     "start": "npm run start -w server",
     "seed": "npm run seed -w server -- --force",
+    "backfill:venues": "npm run backfill:venues -w server",
     "smoke": "npm run smoke -w server",
     "smoke:auth": "npm run smoke:auth -w server",
     "smoke:ai": "npm run smoke:ai -w server",

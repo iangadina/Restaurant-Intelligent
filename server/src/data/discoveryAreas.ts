@@ -104,9 +104,26 @@ const AREA_LOOKUP = Object.entries(CITY_AREAS)
   .flatMap(([city, areas]) => areas.map((area) => ({ city: city as City, area })))
   .sort((a, b) => b.area.length - a.area.length);
 
+/**
+ * Provider addresses often start with a Google Plus code
+ * ("PRR8+7R7, 3rd Parklands Ave, Nairobi"). It is precise but unreadable, so
+ * it is stored separately and removed from the display address.
+ */
+export function plusCodeFromAddress(address: string | undefined): string | undefined {
+  const match = (address ?? '').trim().match(/^([23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3})\b/i);
+  return match?.[1]?.toUpperCase();
+}
+
+/** Removes a leading Plus code and the comma that follows it. */
+export function stripPlusCode(address: string | undefined): string {
+  return (address ?? '')
+    .replace(/^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3}\b\s*,?\s*/i, '')
+    .trim();
+}
+
 /** Finds a known neighbourhood mentioned in a free-form provider address. */
 export function areaFromAddress(address: string | undefined): string {
-  const text = ` ${(address ?? '').toLowerCase()} `;
+  const text = ` ${stripPlusCode(address).toLowerCase()} `;
   const match = AREA_LOOKUP.find(({ area }) => {
     const needle = ` ${area.toLowerCase()} `;
     if (text.includes(needle)) return true;

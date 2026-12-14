@@ -3,18 +3,23 @@ import type { Lead, Restaurant } from '@/types';
 import { RestaurantAvatar } from '@/components/restaurants/RestaurantAvatar';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Form';
 import { formatNumber } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 
 export function RestaurantCard({
   restaurant,
   lead,
+  selected = false,
+  onToggleSelect,
   onAdd,
   onView,
   className,
 }: {
   restaurant: Restaurant;
   lead?: Lead;
+  selected?: boolean;
+  onToggleSelect?: (checked: boolean) => void;
   onAdd: () => void;
   onView: () => void;
   className?: string;
@@ -22,11 +27,17 @@ export function RestaurantCard({
   return (
     <div
       className={cn(
-        'group flex flex-col rounded-2xl border border-ink-200/70 bg-white p-4 shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:border-ink-300 hover:shadow-float',
+        'group flex flex-col rounded-2xl border bg-white p-4 shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:border-ink-300 hover:shadow-float',
+        selected ? 'border-brand-400 ring-2 ring-brand-500/15' : 'border-ink-200/70',
         className,
       )}
     >
       <div className="flex items-start gap-3">
+        {onToggleSelect ? (
+          <span className="mt-1 shrink-0" onClick={(event) => event.stopPropagation()}>
+            <Checkbox checked={selected} onChange={onToggleSelect} />
+          </span>
+        ) : null}
         <RestaurantAvatar category={restaurant.category} size="lg" />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
@@ -48,9 +59,28 @@ export function RestaurantCard({
           <p className="mt-1 flex items-center gap-1 text-[10px] text-ink-400">
             <MapPin className="h-3 w-3 shrink-0" />
             <span className="truncate">
-              {restaurant.area}, {restaurant.city}
+              {restaurant.area || 'Area unknown'}, {restaurant.city}
             </span>
           </p>
+          {restaurant.chain || !restaurant.phone && !restaurant.website && !restaurant.email || restaurant.reviewCount < 5 ? (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {restaurant.chain ? (
+                <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold text-violet-700">
+                  Chain · {restaurant.brand}
+                </span>
+              ) : null}
+              {!restaurant.phone && !restaurant.website && !restaurant.email ? (
+                <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-700">
+                  No contact
+                </span>
+              ) : null}
+              {restaurant.reviewCount < 5 ? (
+                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
+                  Low signal
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 

@@ -67,6 +67,12 @@ export interface Restaurant {
   placeId?: string;
   /** Neighbourhood or scope of the discovery query that found this venue. */
   discoveryArea?: string;
+  /** Canonical chain/brand name when the venue belongs to a known group. */
+  brand?: string;
+  /** True when the venue is one branch of a known chain. */
+  chain?: boolean;
+  /** Plus code supplied by the provider, split out of `address` for display. */
+  plusCode?: string;
   /** Last time a live discovery search returned this venue. */
   lastSeenAt?: string;
   /** How many live searches have returned this venue. */
@@ -141,6 +147,10 @@ export interface Lead {
   status: LeadStatus;
   discoveredAt: string;
   lastContactedAt?: string;
+  /** Owner-set date for the next follow-up. */
+  nextFollowUpAt?: string;
+  /** Archived leads stay in the workspace but are hidden from the default list. */
+  archivedAt?: string;
   notes: LeadNote[];
   activities: LeadActivity[];
   source: LeadSource;
@@ -203,6 +213,12 @@ export interface DiscoveryFilters {
   hasEmail?: boolean;
   /** Only venues with no email, used by the discovery filter. */
   missingEmail?: boolean;
+  /** Minimum number of reviews, used to hide low-signal venues. */
+  minReviews?: number;
+  /** Only venues with at least one of phone, website or email. */
+  hasContact?: boolean;
+  /** Hide branches belonging to known chains. */
+  hideChains?: boolean;
   /** Ask the API to check SerpAPI instead of reading stored venues. */
   refresh?: boolean;
 }

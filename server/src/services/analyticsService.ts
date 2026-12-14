@@ -21,10 +21,11 @@ export interface AnalyticsSummary {
 }
 
 export async function getAnalyticsSummary(): Promise<AnalyticsSummary> {
+  const activeLeads = { $match: { archivedAt: { $exists: false } } };
   const [statusRows, cityRows, categoryRows, restaurantAgg, leadAgg] = await Promise.all([
-    LeadModel.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
-    LeadModel.aggregate([{ $group: { _id: '$city', count: { $sum: 1 } } }]),
-    LeadModel.aggregate([{ $group: { _id: '$category', count: { $sum: 1 } } }]),
+    LeadModel.aggregate([activeLeads, { $group: { _id: '$status', count: { $sum: 1 } } }]),
+    LeadModel.aggregate([activeLeads, { $group: { _id: '$city', count: { $sum: 1 } } }]),
+    LeadModel.aggregate([activeLeads, { $group: { _id: '$category', count: { $sum: 1 } } }]),
     RestaurantModel.aggregate([
       {
         $group: {
@@ -36,6 +37,7 @@ export async function getAnalyticsSummary(): Promise<AnalyticsSummary> {
       },
     ]),
     LeadModel.aggregate([
+      activeLeads,
       {
         $group: {
           _id: null,

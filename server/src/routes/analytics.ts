@@ -16,6 +16,7 @@ analyticsRouter.get(
   '/acquisition',
   asyncHandler(async (_req, res) => {
     const rows = await LeadModel.aggregate([
+      { $match: { archivedAt: { $exists: false } } },
       {
         $group: {
           _id: { $substr: ['$discoveredAt', 0, 7] },

@@ -26,7 +26,7 @@ import { StatusMenu } from '@/components/leads/StatusMenu';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
 import { STATUS_META } from '@/lib/constants';
-import { getLeadMetrics } from '@/lib/selectors';
+import { getActiveLeads, getLeadMetrics } from '@/lib/selectors';
 import { cn, formatRelative } from '@/lib/utils';
 import { exportLeadsCsv } from '@/services/csvService';
 
@@ -39,11 +39,12 @@ export function PipelinePage() {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<LeadStatus | null>(null);
   const [addOpen, setAddOpen] = useState(false);
-  const metrics = useMemo(() => getLeadMetrics(leads), [leads]);
+  const activeLeads = useMemo(() => getActiveLeads(leads), [leads]);
+  const metrics = useMemo(() => getLeadMetrics(activeLeads), [activeLeads]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return leads.filter((lead) => {
+    return activeLeads.filter((lead) => {
       if (city !== 'All' && lead.city !== city) return false;
       if (!normalized) return true;
       return [lead.name, lead.category, lead.city, lead.area, lead.phone]
@@ -52,7 +53,7 @@ export function PipelinePage() {
         .toLowerCase()
         .includes(normalized);
     });
-  }, [leads, query, city]);
+  }, [activeLeads, query, city]);
 
   const byStatus = useMemo(
     () =>

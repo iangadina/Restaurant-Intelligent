@@ -1,8 +1,9 @@
 import { config } from '../config/env';
-import { areaFromAddress } from '../data/discoveryAreas';
+import { areaFromAddress, plusCodeFromAddress, stripPlusCode } from '../data/discoveryAreas';
 import {
   cityFromAddress,
   categoryFromText,
+  detectBrand,
   isFoodVenue,
   priceLevelFromText,
 } from '../lib/restaurantMapping';
@@ -265,19 +266,25 @@ export function mapSerpApiRestaurant(
   ) {
     return null;
   }
-  const address = result.address ?? '';
-  const idPart = result.placeId ? result.placeId : slug(`${result.title}-${address}`);
+  const rawAddress = result.address ?? '';
+  const idPart = result.placeId ? result.placeId : slug(`${result.title}-${rawAddress}`);
   if (!idPart) return null;
+  const brand = detectBrand(result.title);
 
   return {
     id: `s-${idPart}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
     name: result.title,
     category: categoryFromText(
-      [result.type, ...(result.types ?? []), result.title].filter(Boolean).join(' '),
+      [result.type, ...(result.types ?? []), result.description, result.title]
+        .filter(Boolean)
+        .join(' '),
     ),
-    city: cityFromAddress(address, fallbackCity),
-    area: areaFromAddress(address),
-    address,
+    city: cityFromAddress(rawAddress, fallbackCity),
+    area: areaFromAddress(rawAddress),
+    address: stripPlusCode(rawAddress) || rawAddress,
+    plusCode: plusCodeFromAddress(rawAddress),
+    brand,
+    chain: Boolean(brand),
     lat: result.latitude,
     lng: result.longitude,
     rating: result.rating ?? 0,

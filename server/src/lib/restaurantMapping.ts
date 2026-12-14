@@ -200,44 +200,99 @@ export function isClearlyNonFoodVenue(input: {
   return Boolean(typeText) && NON_FOOD_VENUE.test(typeText) && !FOOD_VENUE.test(typeText);
 }
 
-/** Maps provider type labels and names to the app's restaurant categories. */
+/**
+ * Normalises provider labels so `fast_food`, `Fast Food` and `fast-food` all
+ * match the same rule.
+ */
+function normalizeLabel(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[_/-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Maps provider type labels, descriptions and names to the app's categories.
+ * Provider descriptions matter: SerpAPI often sends `type: undefined` but a
+ * useful `description` such as "Fast food restaurant".
+ */
 export function categoryFromText(raw: string): RestaurantCategory {
-  const text = raw.toLowerCase();
-  if (text.includes('seafood')) return 'Seafood';
-  if (text.includes('steak')) return 'Steakhouse';
-  if (text.includes('pizza')) return 'Pizzeria';
-  if (text.includes('cafe') || text.includes('coffee') || text.includes('bakery')) return 'Cafe';
-  if (text.includes('fast_food') || text.includes('meal_takeaway') || text.includes('hamburger')) {
+  const text = normalizeLabel(raw);
+
+  if (/\bseafood\b/.test(text)) return 'Seafood';
+  if (/\bsteak(house)?\b/.test(text)) return 'Steakhouse';
+  if (/\bpizza|pizzeria\b/.test(text)) return 'Pizzeria';
+  if (/\blounge\b/.test(text)) return 'Lounge';
+  if (/\bbar\b/.test(text) && /\bgrill\b/.test(text)) return 'Bar & Grill';
+  if (/\bbar\b|\bpub\b|night club|nightclub/.test(text)) return 'Bar & Grill';
+  if (/\bbistro\b/.test(text)) return 'Bistro';
+  if (
+    /\bcafe\b|\bcoffee\b|bakery|\bcake\b|dessert|ice cream|tea house|\bjuice\b|smoothie|donut|pastry/.test(
+      text,
+    )
+  ) {
+    return 'Cafe';
+  }
+  if (
+    /fast food|takeaway|take away|hamburger|\bburger\b|\bchicken\b|food court|kebab|shawarma|sandwich/.test(
+      text,
+    )
+  ) {
     return 'Fast Food';
   }
-  if (text.includes('lounge')) return 'Lounge';
-  if (text.includes('bistro')) return 'Bistro';
-  if (text.includes('bar') || text.includes('pub') || text.includes('night_club')) return 'Bar & Grill';
-  if (text.includes('grill') || text.includes('barbecue') || text.includes('bbq')) return 'Grill';
+  if (/\bgrill\b|barbecue|\bbbq\b/.test(text)) return 'Grill';
   if (
-    text.includes('asian') ||
-    text.includes('sushi') ||
-    text.includes('chinese') ||
-    text.includes('japanese') ||
-    text.includes('thai') ||
-    text.includes('indian') ||
-    text.includes('korean')
+    /\basian\b|sushi|chinese|japanese|\bthai\b|indian|korean|noodle|ramen|vietnamese/.test(text)
   ) {
     return 'Asian Fusion';
   }
-  if (
-    text.includes('middle_eastern') ||
-    text.includes('lebanese') ||
-    text.includes('arab') ||
-    text.includes('turkish')
-  ) {
+  if (/middle eastern|lebanese|\barab\b|turkish|yemeni|persian|israeli/.test(text)) {
     return 'Middle Eastern';
   }
-  if (text.includes('swahili')) return 'Swahili';
-  if (text.includes('kenyan') || text.includes('african') || text.includes('ethiopian')) return 'Kenyan';
-  if (text.includes('family')) return 'Family';
-  if (text.includes('farm')) return 'Farm-to-table';
+  if (/\bswahili\b|zanzibari/.test(text)) return 'Swahili';
+  if (/\bkenyan\b|\bafrican\b|east african|ethiopian|ugandan|tanzanian|somali/.test(text)) {
+    return 'Kenyan';
+  }
+  if (/\bfamily\b/.test(text)) return 'Family';
+  if (/\bfarm\b/.test(text)) return 'Farm-to-table';
   return 'Continental';
+}
+
+/** Canonical names for chains that appear repeatedly across Kenyan cities. */
+export const CHAIN_BRANDS = [
+  'Chicken Inn',
+  'Pizza Inn',
+  'Java House',
+  'Galitos',
+  'Artcaffe',
+  'KFC',
+  'Big Square',
+  'Chicken Cottage',
+  'Pizza Hut',
+  "Domino's",
+  'Subway',
+  'Burger King',
+  'Starbucks',
+  'Creamy Inn',
+  'Mugg & Bean',
+  'Ocean Basket',
+  'Planet Yogurt',
+] as const;
+
+function comparableName(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/['\u2018\u2019\u02bc`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Detects the canonical brand for a venue name, if it belongs to a chain. */
+export function detectBrand(name: string): string | undefined {
+  const normalized = ` ${comparableName(name)} `;
+  return CHAIN_BRANDS.find((brand) => normalized.includes(` ${comparableName(brand)} `));
 }
 
 /** Picks the first known city mentioned in a free-form address. */

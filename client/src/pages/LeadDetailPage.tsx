@@ -1,9 +1,12 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CircleMarker, MapContainer, Popup, TileLayer } from 'react-leaflet';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   Building2,
+  CalendarClock,
   CalendarDays,
   Clock3,
   Edit3,
@@ -15,6 +18,7 @@ import {
   Navigation,
   Phone,
   Plus,
+  Save,
   Send,
   Sparkles,
   Star,
@@ -36,6 +40,7 @@ import { LeadFormModal } from '@/components/leads/LeadFormModal';
 import { StatusMenu } from '@/components/leads/StatusMenu';
 import { ActivityIcon } from '@/components/leads/ActivityIcon';
 import { ResearchPanel } from '@/components/research/ResearchPanel';
+import { EmailFinder } from '@/components/leads/EmailFinder';
 import { useAppData } from '@/context/AppDataContext';
 import { useToast } from '@/context/ToastContext';
 import { scoreLead } from '@/services/leadScoringService';
@@ -47,11 +52,22 @@ export function LeadDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
-  const { leads, settings, updateLead, deleteLead, changeStatus, addNote, deleteNote, logContact } =
-    useAppData();
+  const {
+    leads,
+    settings,
+    updateLead,
+    deleteLead,
+    changeStatus,
+    addNote,
+    deleteNote,
+    logContact,
+    archiveLead,
+    setFollowUp,
+  } = useAppData();
   const lead = leads.find((item) => item.id === id);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [followUpDate, setFollowUpDate] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [noteToDelete, setNoteToDelete] = useState<string | null>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -60,6 +76,10 @@ export function LeadDetailPage() {
     () => (lead ? scoreLead(lead, settings.scoring) : null),
     [lead, settings.scoring],
   );
+
+  useEffect(() => {
+    setFollowUpDate(lead?.nextFollowUpAt ? lead.nextFollowUpAt.slice(0, 10) : '');
+  }, [lead?.id, lead?.nextFollowUpAt]);
 
   if (!lead || !scoring) {
     return (
@@ -110,6 +130,25 @@ export function LeadDetailPage() {
     navigate('/leads');
   };
 
+  const handleArchive = () => {
+    const archived = !lead.archivedAt;
+    archiveLead(lead.id, archived);
+    toast.success(
+      archived ? 'Lead archived' : 'Lead restored',
+      archived
+        ? 'It is hidden from the active list but can be restored any time.'
+        : 'The lead is back in your active pipeline.',
+    );
+  };
+
+  const handleFollowUp = () => {
+    setFollowUp(lead.id, followUpDate || undefined);
+    toast.success(
+      followUpDate ? 'Follow-up scheduled' : 'Follow-up cleared',
+      followUpDate ? `Next follow-up is ${formatDate(followUpDate)}.` : 'No follow-up date is set.',
+    );
+  };
+
   return (
     <div className="page-enter space-y-5">
       <div className="flex items-center gap-2 text-[11px] text-ink-400">
@@ -125,6 +164,7 @@ export function LeadDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             <CategoryBadge category={lead.category} />
             <Badge tone="neutral">{lead.source}</Badge>
+            {lead.archivedAt ? <Badge tone="neutral">Archived</Badge> : null}
             {lead.source === 'Google Places (Demo)' ? <Badge tone="brand">DEMO DATA</Badge> : null}
           </div>
         }
@@ -134,6 +174,19 @@ export function LeadDetailPage() {
           <>
             <Button variant="secondary" icon={<Edit3 className="h-4 w-4" />} onClick={() => setEditOpen(true)}>
               Edit lead
+            </Button>
+            <Button
+              variant="secondary"
+              icon={
+                lead.archivedAt ? (
+                  <ArchiveRestore className="h-4 w-4" />
+                ) : (
+                  <Archive className="h-4 w-4" />
+                )
+              }
+              onClick={handleArchive}
+            >
+              {lead.archivedAt ? 'Restore' : 'Archive'}
             </Button>
             <Button variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteOpen(true)}>
               Delete
@@ -242,6 +295,13 @@ export function LeadDetailPage() {
               </div>
             </CardBody>
           </Card>
+
+          <EmailFinder
+            kind="lead"
+            id={lead.id}
+            name={lead.name}
+            currentEmail={lead.email}
+          />
 
           <ResearchPanel lead={lead} />
 
@@ -419,6 +479,55 @@ export function LeadDetailPage() {
                   <p className="text-[9px] font-bold uppercase tracking-widest text-ink-400">Reviews</p>
                   <p className="mt-1 text-[11px] font-semibold text-ink-800">{formatNumber(lead.reviewCount)}</p>
                 </div>
+              </div>
+              <div className="rounded-xl border border-ink-100 p-2.5">
+                <p className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest text-ink-400">
+                  <CalendarClock className="h-3 w-3" /> Next follow-up
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={followUpDate}
+                    onChange={(event) => setFollowUpDate(event.target.value)}
+                    className="h-8 rounded-lg border border-ink-200 bg-white px-2 text-[11px] text-ink-700 focus:border-brand-400 focus:outline-none"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={<Save className="h-3 w-3" />}
+                    onClick={handleFollowUp}
+                  >
+                    Save
+                  </Button>
+                  {lead.nextFollowUpAt ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setFollowUpDate('');
+                        setFollowUp(lead.id, undefined);
+                        toast.info('Follow-up cleared', 'No follow-up date is set.');
+                      }}
+                    >
+                      Clear
+                    </Button>
+                  ) : null}
+                </div>
+                {lead.nextFollowUpAt ? (
+                  <p
+                    className={cn(
+                      'mt-1 text-[9px] font-semibold',
+                      new Date(lead.nextFollowUpAt).getTime() < Date.now()
+                        ? 'text-rose-600'
+                        : 'text-brand-700',
+                    )}
+                  >
+                    {new Date(lead.nextFollowUpAt).getTime() < Date.now()
+                      ? 'Overdue'
+                      : 'Scheduled'}{' '}
+                    · {formatDate(lead.nextFollowUpAt)}
+                  </p>
+                ) : null}
               </div>
               <div className="rounded-xl border border-ink-100 p-2.5">
                 <p className="text-[9px] font-bold uppercase tracking-widest text-ink-400">Conversion likelihood</p>

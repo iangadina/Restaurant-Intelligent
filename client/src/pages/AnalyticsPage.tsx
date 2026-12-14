@@ -24,6 +24,7 @@ import {
   getCategoryStats,
   getCityStats,
   getFunnel,
+  getActiveLeads,
   getLeadMetrics,
   getMonthlyAcquisition,
   getSourceStats,
@@ -35,22 +36,23 @@ import { exportLeadsCsv } from '@/services/csvService';
 export function AnalyticsPage() {
   const { leads, restaurants, settings } = useAppData();
   const toast = useToast();
-  const metrics = useMemo(() => getLeadMetrics(leads), [leads]);
-  const monthly = useMemo(() => getMonthlyAcquisition(leads, 8), [leads]);
-  const statuses = useMemo(() => getStatusDistribution(leads), [leads]);
-  const cities = useMemo(() => getCityStats(leads), [leads]);
-  const categories = useMemo(() => getCategoryStats(leads), [leads]);
-  const sources = useMemo(() => getSourceStats(leads), [leads]);
-  const activity = useMemo(() => getActivitySeries(leads, 6), [leads]);
-  const funnel = useMemo(() => getFunnel(leads), [leads]);
+  const activeLeads = useMemo(() => getActiveLeads(leads), [leads]);
+  const metrics = useMemo(() => getLeadMetrics(activeLeads), [activeLeads]);
+  const monthly = useMemo(() => getMonthlyAcquisition(activeLeads, 8), [activeLeads]);
+  const statuses = useMemo(() => getStatusDistribution(activeLeads), [activeLeads]);
+  const cities = useMemo(() => getCityStats(activeLeads), [activeLeads]);
+  const categories = useMemo(() => getCategoryStats(activeLeads), [activeLeads]);
+  const sources = useMemo(() => getSourceStats(activeLeads), [activeLeads]);
+  const activity = useMemo(() => getActivitySeries(activeLeads, 6), [activeLeads]);
+  const funnel = useMemo(() => getFunnel(activeLeads), [activeLeads]);
   const activitiesTotal = useMemo(
-    () => leads.reduce((sum, lead) => sum + lead.activities.length, 0),
-    [leads],
+    () => activeLeads.reduce((sum, lead) => sum + lead.activities.length, 0),
+    [activeLeads],
   );
 
   const handleExport = () => {
-    exportLeadsCsv(leads, settings.export);
-    toast.success('Analytics data exported', `${leads.length} leads downloaded as CSV.`);
+    exportLeadsCsv(activeLeads, settings.export);
+    toast.success('Analytics data exported', `${activeLeads.length} leads downloaded as CSV.`);
   };
 
   return (

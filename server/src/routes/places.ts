@@ -4,13 +4,22 @@ import { CITIES } from '../types';
 import { config } from '../config/env';
 import { sampleRestaurants } from '../data/restaurants';
 import { badGateway, badRequest, notFound } from '../lib/errors';
-import { categoryFromText, isClearlyNonFoodVenue, isFoodVenue } from '../lib/restaurantMapping';
+import {
+  categoryFromText,
+  detectBrand,
+  isClearlyNonFoodVenue,
+  isFoodVenue,
+} from '../lib/restaurantMapping';
 import { toRestaurant as serializeRestaurant } from '../lib/serialize';
-import { asyncHandler } from '../lib/validate';
+import { asyncHandler, optionalString } from '../lib/validate';
 import { RestaurantModel } from '../models/Restaurant';
+import { LeadModel } from '../models/Lead';
 import { mapSerpApiRestaurant, searchSerpApiLocal } from '../services/serpApiService';
 import { storeDiscoveredRestaurants, type DiscoveryPersistence } from '../services/discoveryStore';
 import { getDiscoverySweep, startDiscoverySweep } from '../services/discoverySweep';
+import { findVenueEmails } from '../services/researchService';
+import { makeActivity, scoreForLead } from '../services/leadService';
+import { getWorkspaceSettings } from '../services/settingsService';
 
 export const placesRouter = Router();
 
@@ -108,11 +117,18 @@ function matchesStoredQuery(restaurant: Restaurant, filters: DiscoveryFilters): 
 function applyFilters(restaurants: Restaurant[], filters: DiscoveryFilters): Restaurant[] {
   return restaurants
     .filter((restaurant) => restaurant.rating >= (filters.minRating ?? 0))
+    .filter((restaurant) => restaurant.reviewCount >= (filters.minReviews ?? 0))
     .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
     .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
     .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
     .filter((restaurant) => (filters.hasEmail ? Boolean(restaurant.email) : true))
     .filter((restaurant) => (filters.missingEmail ? !restaurant.email : true))
+    .filter((restaurant) =>
+      filters.hasContact
+        ? Boolean(restaurant.phone || restaurant.website || restaurant.email)
+        : true,
+    )
+    .filter((restaurant) => (filters.hideChains ? !restaurant.chain : true))
     .filter((restaurant) =>
       filters.category && filters.category !== 'All' ? restaurant.category === filters.category : true,
     )
@@ -162,7 +178,14 @@ function toCity(value: string | undefined, fallback: City): City {
 
 function mapCategory(place: GooglePlace): RestaurantCategory {
   return categoryFromText(
-    `${place.primaryType ?? ''} ${place.primaryTypeDisplayName?.text ?? ''}`,
+    [
+      place.primaryType ?? '',
+      place.primaryTypeDisplayName?.text ?? '',
+      place.editorialSummary?.text ?? '',
+      place.displayName?.text ?? '',
+    ]
+      .filter(Boolean)
+      .join(' '),
   );
 }
 
@@ -214,10 +237,12 @@ function toRestaurant(place: GooglePlace, fallbackCity: City): Restaurant | null
       name,
       type: place.primaryType,
       types: place.primaryTypeDisplayName?.text ? [place.primaryTypeDisplayName.text] : [],
+      description: place.editorialSummary?.text,
     })
   ) {
     return null;
   }
+  const brand = detectBrand(name);
 
   return {
     id: `g-${place.id}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
@@ -238,6 +263,8 @@ function toRestaurant(place: GooglePlace, fallbackCity: City): Restaurant | null
     isDemo: false,
     description: place.editorialSummary?.text ?? place.primaryTypeDisplayName?.text,
     placeId: place.id,
+    brand,
+    chain: Boolean(brand),
   };
 }
 
@@ -360,11 +387,18 @@ function searchMock(filters: DiscoveryFilters, note?: string): DiscoveryResult {
         !filters.category || filters.category === 'All' || restaurant.category === filters.category,
     )
     .filter((restaurant) => restaurant.rating >= (filters.minRating ?? 0))
+    .filter((restaurant) => restaurant.reviewCount >= (filters.minReviews ?? 0))
     .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
     .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
     .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
     .filter((restaurant) => (filters.hasEmail ? Boolean(restaurant.email) : true))
     .filter((restaurant) => (filters.missingEmail ? !restaurant.email : true))
+    .filter((restaurant) =>
+      filters.hasContact
+        ? Boolean(restaurant.phone || restaurant.website || restaurant.email)
+        : true,
+    )
+    .filter((restaurant) => (filters.hideChains ? !restaurant.chain : true))
     .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
 
   return {
@@ -481,11 +515,14 @@ placesRouter.post(
       city: typeof body.city === 'string' ? (body.city as City) : 'All',
       category: typeof body.category === 'string' ? (body.category as RestaurantCategory) : 'All',
       minRating: Number.isFinite(Number(body.minRating)) ? Number(body.minRating) : undefined,
+      minReviews: Number.isFinite(Number(body.minReviews)) ? Number(body.minReviews) : undefined,
       hasPhone: Boolean(body.hasPhone),
       hasWebsite: website === 'has',
       missingWebsite: website === 'none',
       hasEmail: email === 'has',
       missingEmail: email === 'none',
+      hasContact: Boolean(body.hasContact),
+      hideChains: Boolean(body.hideChains),
     };
     const refresh = body.refresh === true;
     const searchKey = discoverySearchKey(filters);
@@ -548,5 +585,106 @@ placesRouter.post(
     };
 
     res.json(result);
+  }),
+);
+
+/** Finds public email candidates for a stored venue without saving them. */
+placesRouter.post(
+  '/:id/find-email',
+  asyncHandler(async (req, res) => {
+    const doc = await RestaurantModel.findOne({ id: req.params.id }).lean();
+    if (!doc) throw notFound('Restaurant not found');
+    const restaurant = serializeRestaurant(doc);
+
+    const emails = await findVenueEmails({
+      name: restaurant.name,
+      city: restaurant.city,
+      website: restaurant.website,
+    });
+
+    res.json({
+      emails,
+      website: restaurant.website,
+      name: restaurant.name,
+    });
+  }),
+);
+
+/**
+ * Saves a verified email (or other contact field) onto a discovered venue and
+ * mirrors it to any lead imported from that venue.
+ */
+placesRouter.patch(
+  '/:id/contact',
+  asyncHandler(async (req, res) => {
+    const doc = await RestaurantModel.findOne({ id: req.params.id });
+    if (!doc) throw notFound('Restaurant not found');
+
+    const email = optionalString(req.body?.email, { max: 160 });
+    const phone = optionalString(req.body?.phone, { max: 60 });
+    const website = optionalString(req.body?.website, { max: 300 });
+    if (email === undefined && phone === undefined && website === undefined) {
+      throw badRequest('Provide an email, phone or website to save.');
+    }
+    if (email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw badRequest('That email address is not valid.');
+    }
+
+    const patch: Record<string, string> = {};
+    if (email !== undefined) patch.email = email;
+    if (phone !== undefined) patch.phone = phone;
+    if (website !== undefined) patch.website = website;
+    doc.set(patch);
+    await doc.save();
+
+    const settings = await getWorkspaceSettings();
+    const actor = settings.profile.name;
+    const linkedLeads = await LeadModel.find({ restaurantId: req.params.id });
+    for (const lead of linkedLeads) {
+      const changes: string[] = [];
+      if (email !== undefined) {
+        lead.set('email', email);
+        changes.push(`email ${email}`);
+      }
+      if (phone !== undefined) {
+        lead.set('phone', phone);
+        changes.push(`phone ${phone}`);
+      }
+      if (website !== undefined) {
+        lead.set('website', website);
+        changes.push(`website ${website}`);
+      }
+      if (changes.length > 0) {
+        lead.set('activities', [
+          makeActivity('updated', `Saved ${changes.join(', ')} from public web research`, actor),
+          ...(lead.get('activities') as unknown[]),
+        ]);
+        lead.set(
+          'score',
+          scoreForLead(
+            {
+              rating: Number(lead.get('rating') ?? 0),
+              reviewCount: Number(lead.get('reviewCount') ?? 0),
+              phone: (lead.get('phone') as string | undefined) ?? undefined,
+              email: (lead.get('email') as string | undefined) ?? undefined,
+              website: (lead.get('website') as string | undefined) ?? undefined,
+              address: (lead.get('address') as string | undefined) ?? undefined,
+              city: (lead.get('city') as string | undefined) ?? undefined,
+              area: (lead.get('area') as string | undefined) ?? undefined,
+              lat: (lead.get('lat') as number | undefined) ?? undefined,
+              lng: (lead.get('lng') as number | undefined) ?? undefined,
+              category: (lead.get('category') as string | undefined) ?? undefined,
+            },
+            settings.scoring,
+          ),
+        );
+        await lead.save();
+      }
+    }
+
+    res.json({
+      restaurant: serializeRestaurant(doc.toObject()),
+      updatedLeads: linkedLeads.map((lead) => lead.get('id')),
+    });
   }),
 );

@@ -91,6 +91,37 @@ async function main(): Promise<void> {
   assert.ok(missingEmail.body.restaurants.every((restaurant) => !restaurant.email));
   ok('POST /api/places/search filters venues without an email');
 
+  const contactable = await json<{
+    restaurants: Array<{ phone?: string; website?: string; email?: string }>;
+  }>('/api/places/search', {
+    method: 'POST',
+    body: JSON.stringify({ city: 'Nairobi', hasContact: true }),
+  });
+  assert.equal(contactable.status, 200);
+  assert.ok(contactable.body.restaurants.length > 0);
+  assert.ok(
+    contactable.body.restaurants.every((restaurant) =>
+      Boolean(restaurant.phone || restaurant.website || restaurant.email),
+    ),
+  );
+  ok('POST /api/places/search keeps only contactable venues');
+
+  const reviewed = await json<{ restaurants: Array<{ reviewCount: number }> }>('/api/places/search', {
+    method: 'POST',
+    body: JSON.stringify({ city: 'Nairobi', minReviews: 50 }),
+  });
+  assert.equal(reviewed.status, 200);
+  assert.ok(reviewed.body.restaurants.every((restaurant) => restaurant.reviewCount >= 50));
+  ok('POST /api/places/search filters by minimum review count');
+
+  const noChains = await json<{ restaurants: Array<{ chain?: boolean }> }>('/api/places/search', {
+    method: 'POST',
+    body: JSON.stringify({ city: 'Nairobi', hideChains: true }),
+  });
+  assert.equal(noChains.status, 200);
+  assert.ok(noChains.body.restaurants.every((restaurant) => !restaurant.chain));
+  ok('POST /api/places/search can hide chain branches');
+
   const workspace = await json<{
     restaurants: unknown[];
     leads: Array<{ id: string; name: string; score: number; status: string }>;
@@ -285,6 +316,51 @@ async function main(): Promise<void> {
   assert.ok(contacted.body.lead.lastContactedAt);
   ok('POST /api/leads/:id/contact stamps last contacted time');
 
+  const followUp = await json<{ lead: { nextFollowUpAt?: string } }>(
+    `/api/leads/${created.body.lead.id}`,
+    { method: 'PATCH', body: JSON.stringify({ nextFollowUpAt: '2026-12-20' }) },
+  );
+  assert.equal(followUp.body.lead.nextFollowUpAt, '2026-12-20');
+  ok('PATCH /api/leads/:id records a follow-up date');
+
+  const archivedLead = await json<{ lead: { archivedAt?: string } }>(
+    `/api/leads/${created.body.lead.id}`,
+    { method: 'PATCH', body: JSON.stringify({ archivedAt: new Date().toISOString() }) },
+  );
+  assert.ok(archivedLead.body.lead.archivedAt);
+  const activeList = await json<{ leads: Array<{ id: string }> }>('/api/leads');
+  assert.ok(!activeList.body.leads.some((item) => item.id === created.body.lead.id));
+  const archivedList = await json<{ leads: Array<{ id: string }> }>('/api/leads?archived=true');
+  assert.ok(archivedList.body.leads.some((item) => item.id === created.body.lead.id));
+  ok('Archived leads are hidden from the default list and visible on request');
+
+  const restoredLead = await json<{ lead: { archivedAt?: string } }>(
+    `/api/leads/${created.body.lead.id}`,
+    { method: 'PATCH', body: JSON.stringify({ archivedAt: null }) },
+  );
+  assert.equal(restoredLead.body.lead.archivedAt, undefined);
+  const afterRestore = await json<{ leads: Array<{ id: string }> }>('/api/leads');
+  assert.ok(afterRestore.body.leads.some((item) => item.id === created.body.lead.id));
+  ok('Restoring a lead removes the archive marker');
+
+  const bulkArchived = await json<{ action: string; updated: number }>('/api/leads/bulk', {
+    method: 'POST',
+    body: JSON.stringify({ ids: [created.body.lead.id], action: 'archive' }),
+  });
+  assert.equal(bulkArchived.body.action, 'archive');
+  assert.equal(bulkArchived.body.updated, 1);
+  const bulkArchivedList = await json<{ leads: Array<{ id: string }> }>('/api/leads?archived=true');
+  assert.ok(bulkArchivedList.body.leads.some((item) => item.id === created.body.lead.id));
+  const bulkRestored = await json<{ action: string; updated: number }>('/api/leads/bulk', {
+    method: 'POST',
+    body: JSON.stringify({ ids: [created.body.lead.id], action: 'unarchive' }),
+  });
+  assert.equal(bulkRestored.body.action, 'unarchive');
+  assert.equal(bulkRestored.body.updated, 1);
+  const bulkRestoredList = await json<{ leads: Array<{ id: string }> }>('/api/leads');
+  assert.ok(bulkRestoredList.body.leads.some((item) => item.id === created.body.lead.id));
+  ok('POST /api/leads/bulk archives and restores leads');
+
   const invalidSettings = await json<{ error: string }>('/api/settings', {
     method: 'PATCH',
     body: JSON.stringify({ scoring: { rating: 50 } }),
@@ -343,14 +419,59 @@ async function main(): Promise<void> {
       isDemo: false,
       placeId: 'test-place-2',
     },
+    {
+      ...storedSeed,
+      id: 'test-stored-venue-3',
+      name: 'Storage Contact Kitchen',
+      source: 'serpapi',
+      isDemo: false,
+      placeId: 'test-place-3',
+      website: undefined,
+      email: undefined,
+    },
   ];
   const firstStore = await storeDiscoveredRestaurants(storedFixtures);
-  assert.equal(firstStore.newCount, 2);
+  assert.equal(firstStore.newCount, 3);
   assert.equal(firstStore.existingCount, 0);
   const secondStore = await storeDiscoveredRestaurants(storedFixtures);
   assert.equal(secondStore.newCount, 0);
-  assert.equal(secondStore.existingCount, 2);
+  assert.equal(secondStore.existingCount, 3);
   ok('Discovery storage reports new venues once, then existing');
+
+  const emailCandidates = await json<{ emails: unknown[]; website?: string }>(
+    '/api/places/test-stored-venue-3/find-email',
+    { method: 'POST' },
+  );
+  assert.equal(emailCandidates.status, 200);
+  assert.ok(Array.isArray(emailCandidates.body.emails));
+  ok('POST /api/places/:id/find-email returns a candidate list');
+
+  const linkedLead = await json<{ lead: { id: string; email?: string } }>('/api/leads', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Storage Contact Lead',
+      category: 'Kenyan',
+      address: '3 Test Road, Nairobi',
+      city: 'Nairobi',
+      restaurantId: 'test-stored-venue-3',
+      lat: -1.28,
+      lng: 36.82,
+      rating: 4.2,
+      reviewCount: 80,
+      status: 'New',
+      source: 'SerpAPI',
+    }),
+  });
+  const savedContact = await json<{ restaurant: { email?: string } }>(
+    '/api/places/test-stored-venue-3/contact',
+    { method: 'PATCH', body: JSON.stringify({ email: 'owner@storage.example' }) },
+  );
+  assert.equal(savedContact.body.restaurant.email, 'owner@storage.example');
+  const mirroredLead = await json<{ lead: { email?: string } }>(
+    `/api/leads/${linkedLead.body.lead.id}`,
+  );
+  assert.equal(mirroredLead.body.lead.email, 'owner@storage.example');
+  ok('PATCH /api/places/:id/contact mirrors a saved email to linked leads');
 
   const reset = await json<{ data: { leads: unknown[]; restaurants: unknown[] } }>(
     '/api/workspace/reset',

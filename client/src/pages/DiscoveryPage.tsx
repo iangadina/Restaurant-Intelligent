@@ -61,13 +61,23 @@ interface FilterState {
   city: City | 'All';
   category: RestaurantCategory | 'All';
   minRating: number;
+  minReviews: number;
   hasPhone: boolean;
+  hasContact: boolean;
+  hideChains: boolean;
   website: 'any' | 'has' | 'none';
   email: 'any' | 'has' | 'none';
 }
 
 export function DiscoveryPage() {
-  const { leads, settings, addRestaurantToLeads, getLeadForRestaurant } = useAppData();
+  const {
+    leads,
+    settings,
+    addRestaurantToLeads,
+    addRestaurantsToLeads,
+    getLeadForRestaurant,
+    updateLead,
+  } = useAppData();
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -78,7 +88,10 @@ export function DiscoveryPage() {
     city: settings.defaultCity,
     category: 'All',
     minRating: 0,
+    minReviews: 0,
     hasPhone: false,
+    hasContact: false,
+    hideChains: false,
     website: 'any',
     email: 'any',
   };
@@ -93,6 +106,8 @@ export function DiscoveryPage() {
   const [sort, setSort] = useState<'rating' | 'reviews' | 'newest' | 'name'>('rating');
   const [selectedId, setSelectedId] = useState<string | undefined>();
   const [detail, setDetail] = useState<Restaurant | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [autoQualifyOpen, setAutoQualifyOpen] = useState(false);
   const runId = useRef(0);
   const hasRun = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
@@ -112,7 +127,10 @@ export function DiscoveryPage() {
         city: next.city,
         category: next.category,
         minRating: next.minRating,
+        minReviews: next.minReviews,
         hasPhone: next.hasPhone,
+        hasContact: next.hasContact,
+        hideChains: next.hideChains,
         hasWebsite: next.website === 'has',
         missingWebsite: next.website === 'none',
         hasEmail: next.email === 'has',
@@ -122,6 +140,9 @@ export function DiscoveryPage() {
       const nextResult = await restaurantDiscoveryService.search(discoveryFilters);
       if (currentRun !== runId.current) return;
       setResult(nextResult);
+      setSelectedIds((current) =>
+        current.filter((id) => nextResult.restaurants.some((restaurant) => restaurant.id === id)),
+      );
       setSelectedId((current) => {
         if (current && nextResult.restaurants.some((restaurant) => restaurant.id === current)) return current;
         return undefined;
@@ -216,7 +237,10 @@ export function DiscoveryPage() {
     filters.city,
     filters.category,
     filters.minRating,
+    filters.minReviews,
     filters.hasPhone,
+    filters.hasContact,
+    filters.hideChains,
     filters.website,
     filters.email,
   ]);
@@ -258,6 +282,17 @@ export function DiscoveryPage() {
     });
   }, [result, statusFilter, sort, getLeadForRestaurant]);
 
+  const selectedRestaurants = displayed.filter((restaurant) =>
+    selectedIds.includes(restaurant.id),
+  );
+  const autoQualifyCandidates = displayed.filter((restaurant) => {
+    if (getLeadForRestaurant(restaurant.id)) return false;
+    if (restaurant.chain) return false;
+    if (restaurant.rating < 4) return false;
+    if (restaurant.reviewCount < 20) return false;
+    return Boolean(restaurant.phone || restaurant.website || restaurant.email);
+  });
+
   const selected = displayed.find((restaurant) => restaurant.id === selectedId) ?? null;
   const mapCenter = filters.city === 'All' ? KENYA_CENTER : CITY_COORDS[filters.city];
   const isLive = result ? !result.meta.isDemo : Boolean(liveAvailable);
@@ -271,7 +306,10 @@ export function DiscoveryPage() {
     filters.city !== 'All',
     filters.category !== 'All',
     filters.minRating > 0,
+    filters.minReviews > 0,
     filters.hasPhone,
+    filters.hasContact,
+    filters.hideChains,
     filters.website !== 'any',
     filters.email !== 'any',
     statusFilter !== 'All',
@@ -287,12 +325,16 @@ export function DiscoveryPage() {
       city: 'All',
       category: 'All',
       minRating: 0,
+      minReviews: 0,
       hasPhone: false,
+      hasContact: false,
+      hideChains: false,
       website: 'any',
       email: 'any',
     };
     setFilters(cleared);
     setStatusFilter('All');
+    setSelectedIds([]);
     void runDiscovery(cleared);
   };
 
@@ -303,6 +345,39 @@ export function DiscoveryPage() {
     } else {
       toast.success('Lead added', `${restaurant.name} was added to your pipeline.`);
     }
+  };
+
+  const toggleSelect = (id: string, checked: boolean) => {
+    setSelectedIds((current) =>
+      checked ? Array.from(new Set([...current, id])) : current.filter((item) => item !== id),
+    );
+  };
+
+  const toggleSelectAll = (checked: boolean) => {
+    setSelectedIds(checked ? displayed.map((restaurant) => restaurant.id) : []);
+  };
+
+  const handleAddSelected = () => {
+    if (selectedRestaurants.length === 0) return;
+    const result = addRestaurantsToLeads(selectedRestaurants);
+    toast.success(
+      result.added > 0 ? 'Leads added' : 'Already in CRM',
+      `${result.added} added${result.skipped > 0 ? ` · ${result.skipped} already in your pipeline` : ''}.`,
+    );
+    setSelectedIds([]);
+  };
+
+  const handleAutoQualify = () => {
+    const result = addRestaurantsToLeads(autoQualifyCandidates);
+    toast.success(
+      result.added > 0 ? 'Qualified leads added' : 'No new qualified venues',
+      result.added > 0
+        ? `${result.added} venue${result.added === 1 ? '' : 's'} met the 4.0★, 20+ review and contactable bar${
+            result.skipped > 0 ? ` · ${result.skipped} skipped` : ''
+          }.`
+        : 'Every qualifying venue in this view is already in the CRM.',
+    );
+    setAutoQualifyOpen(false);
   };
 
   const handleExport = () => {
@@ -474,10 +549,34 @@ export function DiscoveryPage() {
                 <option value={4.5}>4.5+</option>
               </select>
             </label>
+            <label className="flex items-center gap-1.5 text-[11px] text-ink-600">
+              Min reviews
+              <select
+                value={filters.minReviews}
+                onChange={(event) => update('minReviews', Number(event.target.value))}
+                className="rounded-lg border border-ink-200 bg-white px-2 py-1 text-[11px] font-medium text-ink-700 focus:border-brand-400 focus:outline-none"
+              >
+                <option value={0}>Any</option>
+                <option value={5}>5+</option>
+                <option value={20}>20+</option>
+                <option value={50}>50+</option>
+                <option value={100}>100+</option>
+              </select>
+            </label>
             <Checkbox
               checked={filters.hasPhone}
               onChange={(checked) => update('hasPhone', checked)}
               label={<span className="text-[11px]">Has phone</span>}
+            />
+            <Checkbox
+              checked={filters.hasContact}
+              onChange={(checked) => update('hasContact', checked)}
+              label={<span className="text-[11px]">Contactable only</span>}
+            />
+            <Checkbox
+              checked={filters.hideChains}
+              onChange={(checked) => update('hideChains', checked)}
+              label={<span className="text-[11px]">Hide chains</span>}
             />
             <label className="flex items-center gap-1.5 text-[11px] text-ink-600">
               Website
@@ -679,6 +778,51 @@ export function DiscoveryPage() {
         </div>
       </div>
 
+      <div className="flex flex-col gap-2 rounded-xl border border-ink-200 bg-white px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-3 text-[10px] text-ink-500">
+          <span>
+            <span className="font-semibold text-ink-800">{displayed.length}</span> shown
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {displayed.filter((item) => item.phone || item.website || item.email).length} contactable
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-violet-500" />
+            {displayed.filter((item) => item.chain).length} chain branches
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+            {displayed.filter((item) => item.reviewCount < 20).length} low-signal
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedIds.length > 0 ? (
+            <>
+              <span className="text-[10px] font-bold text-brand-800">
+                {selectedIds.length} selected
+              </span>
+              <Button size="sm" variant="primary" onClick={handleAddSelected}>
+                Add selected
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setSelectedIds([])}>
+                Clear
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Sparkles className="h-3.5 w-3.5" />}
+              disabled={loading || autoQualifyCandidates.length === 0}
+              onClick={() => setAutoQualifyOpen(true)}
+            >
+              Auto-qualify {autoQualifyCandidates.length}
+            </Button>
+          )}
+        </div>
+      </div>
+
       {error ? (
         <EmptyState
           icon={<Info className="h-5 w-5" />}
@@ -751,7 +895,7 @@ export function DiscoveryPage() {
                         {restaurant.name}
                       </span>
                       <span className="mt-0.5 block truncate text-[10px] text-ink-400">
-                        {restaurant.area}, {restaurant.city}
+                        {restaurant.area || 'Area unknown'}, {restaurant.city}
                       </span>
                       <span className="mt-1 flex items-center gap-2">
                         <span className="flex items-center gap-0.5 text-[10px] font-semibold text-ink-600">
@@ -815,6 +959,8 @@ export function DiscoveryPage() {
               key={restaurant.id}
               restaurant={restaurant}
               lead={getLeadForRestaurant(restaurant.id)}
+              selected={selectedIds.includes(restaurant.id)}
+              onToggleSelect={(checked) => toggleSelect(restaurant.id, checked)}
               onAdd={() => handleAdd(restaurant)}
               onView={() => handleView(restaurant)}
             />
@@ -822,7 +968,15 @@ export function DiscoveryPage() {
         </div>
       ) : (
         <Card className="overflow-hidden">
-          <div className="hidden grid-cols-[1.6fr_1fr_0.8fr_0.9fr_auto] gap-4 border-b border-ink-100 bg-ink-50/60 px-5 py-2.5 text-[9px] font-bold uppercase tracking-widest text-ink-400 md:grid">
+          <div className="hidden grid-cols-[28px_1.6fr_1fr_0.8fr_0.9fr_auto] gap-3 border-b border-ink-100 bg-ink-50/60 px-5 py-2.5 text-[9px] font-bold uppercase tracking-widest text-ink-400 md:grid">
+            <Checkbox
+              checked={displayed.length > 0 && displayed.every((item) => selectedIds.includes(item.id))}
+              indeterminate={
+                selectedIds.length > 0 &&
+                !displayed.every((item) => selectedIds.includes(item.id))
+              }
+              onChange={toggleSelectAll}
+            />
             <span>Restaurant</span>
             <span>Location</span>
             <span>Rating</span>
@@ -835,8 +989,14 @@ export function DiscoveryPage() {
               return (
                 <div
                   key={restaurant.id}
-                  className="flex flex-col gap-3 px-4 py-3 transition hover:bg-ink-50/50 md:grid md:grid-cols-[1.6fr_1fr_0.8fr_0.9fr_auto] md:items-center md:gap-4 md:px-5"
+                  className="flex flex-col gap-3 px-4 py-3 transition hover:bg-ink-50/50 md:grid md:grid-cols-[28px_1.6fr_1fr_0.8fr_0.9fr_auto] md:items-center md:gap-3 md:px-5"
                 >
+                  <div onClick={(event) => event.stopPropagation()}>
+                    <Checkbox
+                      checked={selectedIds.includes(restaurant.id)}
+                      onChange={(checked) => toggleSelect(restaurant.id, checked)}
+                    />
+                  </div>
                   <div className="flex items-center gap-3">
                     <RestaurantAvatar category={restaurant.category} size="sm" />
                     <div className="min-w-0">
@@ -849,13 +1009,17 @@ export function DiscoveryPage() {
                       </button>
                       <p className="truncate text-[10px] text-ink-400">
                         {restaurant.category} · {formatNumber(restaurant.reviewCount)} reviews
+                        {restaurant.chain ? ` · Chain · ${restaurant.brand}` : ''}
+                        {!restaurant.phone && !restaurant.website && !restaurant.email
+                          ? ' · No contact'
+                          : ''}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 text-[11px] text-ink-500">
                     <MapPin className="h-3 w-3 shrink-0 text-ink-400" />
                     <span className="truncate">
-                      {restaurant.area}, {restaurant.city}
+                      {restaurant.area || 'Area unknown'}, {restaurant.city}
                     </span>
                   </div>
                   <div className="flex items-center gap-1 text-[11px] font-semibold text-ink-700">
@@ -934,6 +1098,16 @@ export function DiscoveryPage() {
         loading={sweepStarting}
       />
 
+      <ConfirmDialog
+        open={autoQualifyOpen}
+        onClose={() => setAutoQualifyOpen(false)}
+        onConfirm={handleAutoQualify}
+        title={`Add ${autoQualifyCandidates.length} qualified venue${autoQualifyCandidates.length === 1 ? '' : 's'}?`}
+        description="These venues are rated 4.0 or higher, have at least 20 reviews, are contactable, are not chain branches, and are not already in your CRM. They will be added as New leads."
+        confirmLabel="Add qualified leads"
+        tone="primary"
+      />
+
       <RestaurantDetailModal
         restaurant={detail}
         lead={detail ? getLeadForRestaurant(detail.id) : undefined}
@@ -948,6 +1122,23 @@ export function DiscoveryPage() {
         onOpenLead={(lead) => {
           setDetail(null);
           navigate(`/leads/${lead.id}`);
+        }}
+        onEmailSaved={(email) => {
+          setResult((current) =>
+            current
+              ? {
+                  ...current,
+                  restaurants: current.restaurants.map((restaurant) =>
+                    restaurant.id === detail?.id ? { ...restaurant, email } : restaurant,
+                  ),
+                }
+              : current,
+          );
+          setDetail((current) => (current ? { ...current, email } : current));
+          const linkedLead = detail ? getLeadForRestaurant(detail.id) : undefined;
+          if (linkedLead) {
+            updateLead(linkedLead.id, { email }, 'Email saved from public web research');
+          }
         }}
       />
     </div>

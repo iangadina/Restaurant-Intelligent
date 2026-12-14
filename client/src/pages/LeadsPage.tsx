@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowUpDown,
+  CalendarClock,
   Download,
   Edit3,
   Eye,
@@ -43,7 +46,7 @@ type SortKey = 'score' | 'newest' | 'name' | 'contacted';
 const PAGE_SIZE = 10;
 
 export function LeadsPage() {
-  const { leads, settings, changeStatus, bulkUpdateStatus, bulkDelete } = useAppData();
+  const { leads, settings, changeStatus, bulkUpdateStatus, bulkDelete, archiveLead } = useAppData();
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -55,6 +58,7 @@ export function LeadsPage() {
   const [city, setCity] = useState<'All' | City>('All');
   const [source, setSource] = useState('All');
   const [sort, setSort] = useState<SortKey>('score');
+  const [showArchived, setShowArchived] = useState(false);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
@@ -69,13 +73,16 @@ export function LeadsPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [query, status, city, source, sort]);
+  }, [query, status, city, source, sort, showArchived]);
 
-  const metrics = useMemo(() => getLeadMetrics(leads), [leads]);
+  const activeLeads = useMemo(() => leads.filter((lead) => !lead.archivedAt), [leads]);
+  const archivedLeads = useMemo(() => leads.filter((lead) => Boolean(lead.archivedAt)), [leads]);
+  const metrics = useMemo(() => getLeadMetrics(activeLeads), [activeLeads]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return leads
+    const pool = showArchived ? archivedLeads : activeLeads;
+    return pool
       .filter((lead) => {
         if (status !== 'All' && lead.status !== status) return false;
         if (city !== 'All' && lead.city !== city) return false;
@@ -107,7 +114,7 @@ export function LeadsPage() {
         }
         return a.name.localeCompare(b.name);
       });
-  }, [leads, query, status, city, source, sort]);
+  }, [activeLeads, archivedLeads, showArchived, query, status, city, source, sort]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -161,6 +168,30 @@ export function LeadsPage() {
     setSelected((current) => current.filter((id) => !deleteState.ids.includes(id)));
     toast.success('Lead deleted', `${deleteState.label} removed from the workspace.`);
     setDeleteState(null);
+  };
+
+  const handleArchive = (id: string, archived: boolean) => {
+    archiveLead(id, archived);
+    setSelected((current) => current.filter((item) => item !== id));
+    toast.success(
+      archived ? 'Lead archived' : 'Lead restored',
+      archived
+        ? 'It is hidden from the active pipeline but can be restored any time.'
+        : 'The lead is back in your active pipeline.',
+    );
+  };
+
+  const handleBulkArchive = () => {
+    if (selected.length === 0) return;
+    const archived = !showArchived;
+    selected.forEach((id) => archiveLead(id, archived));
+    toast.success(
+      archived ? 'Leads archived' : 'Leads restored',
+      `${selected.length} lead${selected.length === 1 ? '' : 's'} ${
+        archived ? 'moved to the archive' : 'returned to the pipeline'
+      }.`,
+    );
+    setSelected([]);
   };
 
   const activeFilters = [status !== 'All', city !== 'All', source !== 'All', Boolean(query)].filter(
@@ -304,6 +335,24 @@ export function LeadsPage() {
             {filtered.length} result{filtered.length === 1 ? '' : 's'}
             {activeFilters > 0 ? ` · ${activeFilters} filter${activeFilters === 1 ? '' : 's'} active` : ''}
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              setShowArchived((value) => !value);
+              setSelected([]);
+              setPage(1);
+            }}
+            className={cn(
+              'flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold transition',
+              showArchived
+                ? 'bg-ink-950 text-white'
+                : 'text-ink-500 hover:bg-ink-100 hover:text-ink-800',
+            )}
+            aria-pressed={showArchived}
+          >
+            {showArchived ? <ArchiveRestore className="h-3 w-3" /> : <Archive className="h-3 w-3" />}
+            {showArchived ? 'Showing archived' : `Archived (${archivedLeads.length})`}
+          </button>
           <div className="ml-auto flex items-center gap-2">
             <span className="flex items-center gap-1 text-[10px] text-ink-400">
               <ArrowUpDown className="h-3 w-3" /> Sort
@@ -363,6 +412,18 @@ export function LeadsPage() {
                 className="flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold text-brand-800 hover:bg-brand-100"
               >
                 <Download className="h-3 w-3" /> Export
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkArchive}
+                className="flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-semibold text-ink-700 hover:bg-ink-200"
+              >
+                {showArchived ? (
+                  <ArchiveRestore className="h-3 w-3" />
+                ) : (
+                  <Archive className="h-3 w-3" />
+                )}
+                {showArchived ? 'Restore' : 'Archive'}
               </button>
               <button
                 type="button"
@@ -463,7 +524,21 @@ export function LeadsPage() {
                           <p className="text-[10px] text-ink-500">
                             {lead.lastContactedAt ? formatRelative(lead.lastContactedAt) : 'Never'}
                           </p>
-                          <p className="text-[9px] text-ink-400">Added {formatDate(lead.discoveredAt)}</p>
+                          {lead.nextFollowUpAt ? (
+                            <p
+                              className={cn(
+                                'flex items-center gap-1 text-[9px] font-semibold',
+                                new Date(lead.nextFollowUpAt).getTime() < Date.now()
+                                  ? 'text-rose-600'
+                                  : 'text-brand-700',
+                              )}
+                            >
+                              <CalendarClock className="h-2.5 w-2.5" />
+                              {formatDate(lead.nextFollowUpAt)}
+                            </p>
+                          ) : (
+                            <p className="text-[9px] text-ink-400">Added {formatDate(lead.discoveredAt)}</p>
+                          )}
                         </td>
                         <td className="px-4 py-3" onClick={(event) => event.stopPropagation()}>
                           <Popover
@@ -506,6 +581,21 @@ export function LeadsPage() {
                                   }}
                                 >
                                   Log contact
+                                </MenuItem>
+                                <MenuItem
+                                  icon={
+                                    lead.archivedAt ? (
+                                      <ArchiveRestore className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <Archive className="h-3.5 w-3.5" />
+                                    )
+                                  }
+                                  onClick={() => {
+                                    handleArchive(lead.id, !lead.archivedAt);
+                                    close();
+                                  }}
+                                >
+                                  {lead.archivedAt ? 'Restore lead' : 'Archive lead'}
                                 </MenuItem>
                                 <MenuSeparator />
                                 <MenuItem

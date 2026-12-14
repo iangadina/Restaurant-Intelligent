@@ -19,11 +19,18 @@ export class MockRestaurantDiscoveryService implements RestaurantDiscoveryServic
           !filters.category || filters.category === 'All' || restaurant.category === filters.category,
       )
       .filter((restaurant) => restaurant.rating >= (filters.minRating ?? 0))
+      .filter((restaurant) => restaurant.reviewCount >= (filters.minReviews ?? 0))
       .filter((restaurant) => (filters.hasPhone ? Boolean(restaurant.phone) : true))
       .filter((restaurant) => (filters.hasWebsite ? Boolean(restaurant.website) : true))
       .filter((restaurant) => (filters.missingWebsite ? !restaurant.website : true))
       .filter((restaurant) => (filters.hasEmail ? Boolean(restaurant.email) : true))
       .filter((restaurant) => (filters.missingEmail ? !restaurant.email : true))
+      .filter((restaurant) =>
+        filters.hasContact
+          ? Boolean(restaurant.phone || restaurant.website || restaurant.email)
+          : true,
+      )
+      .filter((restaurant) => (filters.hideChains ? !restaurant.chain : true))
       .sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
 
     return {
